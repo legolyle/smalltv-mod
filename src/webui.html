@@ -432,13 +432,13 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    <input id="radarMinAlt" type="number" min="0" max="60000" step="100">
    <small class="hint">Drops ground traffic (parked/taxiing) and low flights. Try <code>500</code> to hide anything on or near the ground.</small>
    <div class="chk" style="margin-top:12px"><input id="showLabels" type="checkbox"><label>Callsign &amp; altitude labels</label></div>
-   <label>Full plane icons + labels: nearest</label>
+   <label>Labels: nearest</label>
    <input id="radarFullIcons" type="number" min="1" max="128" step="1">
    <div class="row">
-    <div><label>Reduce above</label><input id="radarDenseAfter" type="number" min="0" max="128" step="1"></div>
-    <div><label>Restore below</label><input id="radarDenseRelease" type="number" min="0" max="128" step="1"></div>
+    <div><label>Reduce labels above</label><input id="radarDenseAfter" type="number" min="0" max="128" step="1"></div>
+    <div><label>Restore labels below</label><input id="radarDenseRelease" type="number" min="0" max="128" step="1"></div>
    </div>
-   <small class="hint">The nearest N keep full plane icons and labels; every farther aircraft becomes a small arrow with a short trail. Reduce above the high count, restore below the low count (hysteresis prevents flapping). Set Reduce above to 0 to always keep planes.</small>
+   <small class="hint">Marker shape follows local density within 14 px: no neighbours = plane icon, one = medium triangle, 2–3 = small triangle, 4+ = dot. Labels appear only on sparse planes, up to the nearest N above. Reduce above the high count, restore below the low count (hysteresis); set Reduce above to 0 to label every sparse plane.</small>
    <div class="chk"><input id="showVectors" type="checkbox"><label>Speed / heading vectors</label></div>
    <div class="chk"><input id="showRimDots" type="checkbox"><label>Off-screen traffic dots on the rim</label></div>
    <div id="radarMapSlot"></div>

@@ -242,6 +242,32 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
   const uint8_t full = fullLimit == 0 ? n : (fullLimit < n ? fullLimit : n);
   const bool labels = s.radar.showLabels;
 
+  // Regional density: count other aircraft within 14 px on the glass (about
+  // 1.9 mm at 187 PPI). 0 neighbours = full plane, 1 = medium triangle,
+  // 2-3 = small triangle, 4+ = dot. Positions are computed once and reused by
+  // the three passes below.
+  static int16_t sx[MAX_AIRCRAFT];
+  static int16_t sy[MAX_AIRCRAFT];
+  static uint8_t nearCount[MAX_AIRCRAFT];
+  const int nearR2 = 14 * 14;
+  for (uint8_t i = 0; i < n; i++) {
+    const Aircraft& a = aircraftAt(i);
+    int px, py;
+    polar(a.distKm / range * RR, a.bearingDeg, px, py);
+    sx[i] = (int16_t)px;
+    sy[i] = (int16_t)py;
+    nearCount[i] = 0;
+  }
+  for (uint8_t i = 0; i < n; i++) {
+    if (aircraftAt(i).distKm > range) continue;
+    for (uint8_t j = 0; j < n; j++) {
+      if (j == i || aircraftAt(j).distKm > range) continue;
+      const int dx = (int)sx[i] - (int)sx[j];
+      const int dy = (int)sy[i] - (int)sy[j];
+      if (dx * dx + dy * dy <= nearR2) nearCount[i]++;
+    }
+  }
+
   // Round-screen overlays inside the visible circle: range bottom centre,
   // aircraft count under the N marker.
   char rng[16];
@@ -272,9 +298,9 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
   uint8_t nPlaced = 0;
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
-    if (a.distKm > range || !labels || i >= full || !a.callsign[0]) continue;
-    int x, y;
-    polar(a.distKm / range * RR, a.bearingDeg, x, y);
+    if (a.distKm > range || !labels || i >= full || nearCount[i] || !a.callsign[0]) continue;
+    const int x = sx[i];
+    const int y = sy[i];
     int csW = (int)strlen(a.callsign) * GFX_FONT_W * labelSize;
     char alt[16];
     bool hasAlt = a.altFt > 0;
@@ -310,23 +336,21 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
       }
       continue;
     }
-    if (s.radar.showVectors && !isnan(a.gs) && !isnan(a.track)) {
-      int x, y;
-      polar(a.distKm / range * RR, a.bearingDeg, x, y);
+    if (s.radar.showVectors && nearCount[i] < 4 && !isnan(a.gs) && !isnan(a.track)) {
+      const int x = sx[i], y = sy[i];
       float th = a.track * (float)PI / 180.0f;
       float len = constrain(a.gs * 0.08f, 6.0f, 24.0f) * k;
       int ex, ey;
-      if (i >= full) {
-        // Simplified tier: a short trail behind the arrow, not a leader line.
+      if (nearCount[i]) {
+        // Crowded: a short trail behind the arrow, not a leader line.
         len = 9.0f;
         ex = x - (int)lroundf(sinf(th) * len);
         ey = y + (int)lroundf(cosf(th) * len);
-        gfx->drawLine(x, y, ex, ey, vectorColor);
       } else {
         ex = x + (int)lroundf(sinf(th) * len);
         ey = y - (int)lroundf(cosf(th) * len);
-        gfx->drawLine(x, y, ex, ey, vectorColor);
       }
+      gfx->drawLine(x, y, ex, ey, vectorColor);
     }
   }
 
@@ -349,26 +373,25 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
     }
   }
 
-  // Third pass: plane icons on top of tags/vectors. Beyond the tier, a small
-  // arrow pointing along the track replaces the plane silhouette.
+  // Third pass: marker on top of tags/vectors, chosen by local density.
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
     if (a.distKm > range) continue;
-    int x, y;
-    polar(a.distKm / range * RR, a.bearingDeg, x, y);
-    if (i >= full) {
-      if (!isnan(a.track)) {
-        const float th = a.track * (float)PI / 180.0f;
-        const float ct = cosf(th), st = sinf(th);
-        const float ak = (k > 1.0f) ? 1.0f : k;
-        triLocal(gfx, x, y, ct, st, ak, 0.0f, -5.0f, 3.2f, 3.5f, -3.2f, 3.5f, markerColor);
-      } else {
-        gfx->fillCircle(x, y, scaleR(2, k), markerColor);
-      }
+    const int x = sx[i], y = sy[i];
+    const uint8_t nd = nearCount[i];
+    if (nd == 0) {
+      if (!isnan(a.track)) planeIcon(gfx, x, y, a.track, k, markerColor);
+      else                 gfx->fillCircle(x, y, scaleR(4, k), markerColor);
+    } else if (nd >= 4) {
+      gfx->fillCircle(x, y, scaleR(2, k), markerColor);
     } else if (!isnan(a.track)) {
-      planeIcon(gfx, x, y, a.track, k, markerColor);
+      const float th = a.track * (float)PI / 180.0f;
+      const float ct = cosf(th), st = sinf(th);
+      const float ak = (k > 1.0f) ? 1.0f : k;
+      if (nd == 1) triLocal(gfx, x, y, ct, st, ak, 0.0f, -6.0f, 4.0f, 4.0f, -4.0f, 4.0f, markerColor);
+      else         triLocal(gfx, x, y, ct, st, ak, 0.0f, -4.0f, 2.6f, 3.0f, -2.6f, 3.0f, markerColor);
     } else {
-      gfx->fillCircle(x, y, scaleR(4, k), markerColor);
+      gfx->fillCircle(x, y, scaleR(2, k), markerColor);
     }
   }
 

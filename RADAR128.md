@@ -95,12 +95,11 @@ the supplement, then merges them:
   (default 128, compile-time ceiling 128; 200 does not fit the ESP8266 safely)
 - when traffic exceeds the cap, the radar count reads `N ac MAX` and the web UI
   shows a warning instead of silently hiding aircraft
-- tiered display: the nearest `radar.fullIcons` (default 12) keep full plane
-  icons and labels; every farther aircraft becomes a small arrow with a short
-  trail
-- hysteresis: reduce above `radar.denseAfter` (default 24), restore below
-  `radar.denseRelease` (default 18), so a count near the boundary cannot flap;
-  set denseAfter to 0 to always keep full planes
+- regional marker tiers within 14 px: no neighbour = full plane icon, one =
+  medium triangle, 2–3 = small triangle, 4+ = dot
+- labels only on sparse planes, up to the nearest `radar.fullIcons` (default
+  12); hysteresis reduces the label budget above `radar.denseAfter` (default
+  24) and restores it below `radar.denseRelease` (default 18)
 - `/api/status` reports `radar.supplement` with its own stage, HTTP code,
   `seenAc` and `added`, plus `radar.truncated`
 
