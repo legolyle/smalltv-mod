@@ -161,7 +161,7 @@ struct PlacedLabel {
 };
 
 // ---- the radar view --------------------------------------------------------
-static void drawRadar(const Settings& s) {
+static void drawRadar(const Settings& s, uint8_t& fullLimit) {
   Arduino_GFX* gfx = gfxDev();
   if (!gfx) return;
   const float range = (float)s.radar.rangeKm;
@@ -225,11 +225,22 @@ static void drawRadar(const Settings& s) {
   }
 
   const uint8_t n = radarCount();
-  // Labels and large silhouettes are the clutter at high density. Above the
-  // configured denseAfter count, labels are hidden and a small arrow with a
-  // short trail replaces the plane icon. 0 = never switch.
-  const bool dense = s.radar.denseAfter > 0 && n >= s.radar.denseAfter;
-  const bool labels = s.radar.showLabels && !dense;
+  // Tiered display with hysteresis: the nearest fullIcons aircraft keep full
+  // silhouettes and labels; the rest become small arrows with short trails.
+  // Above denseAfter the cap drops to fullIcons; it is restored only below
+  // denseRelease, so a count hovering near the boundary cannot flap.
+  uint8_t high = s.radar.denseAfter;
+  uint8_t low = s.radar.denseRelease;
+  if (high == 0) {
+    fullLimit = 0;                 // tiering off: everything full
+  } else {
+    if (low >= high) low = high > 0 ? high - 1 : 0;
+    if (n >= high) fullLimit = constrain((int)s.radar.fullIcons, 1, n ? n : 1);
+    else if (n <= low) fullLimit = 0;
+    // else keep the previous state (hysteresis)
+  }
+  const uint8_t full = fullLimit == 0 ? n : (fullLimit < n ? fullLimit : n);
+  const bool labels = s.radar.showLabels;
 
   // Round-screen overlays inside the visible circle: range bottom centre,
   // aircraft count under the N marker.
@@ -261,7 +272,7 @@ static void drawRadar(const Settings& s) {
   uint8_t nPlaced = 0;
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
-    if (a.distKm > range || !labels || !a.callsign[0]) continue;
+    if (a.distKm > range || !labels || i >= full || !a.callsign[0]) continue;
     int x, y;
     polar(a.distKm / range * RR, a.bearingDeg, x, y);
     int csW = (int)strlen(a.callsign) * GFX_FONT_W * labelSize;
@@ -305,8 +316,8 @@ static void drawRadar(const Settings& s) {
       float th = a.track * (float)PI / 180.0f;
       float len = constrain(a.gs * 0.08f, 6.0f, 24.0f) * k;
       int ex, ey;
-      if (dense) {
-        // Dense mode: a short trail behind the arrow, not a leader line.
+      if (i >= full) {
+        // Simplified tier: a short trail behind the arrow, not a leader line.
         len = 9.0f;
         ex = x - (int)lroundf(sinf(th) * len);
         ey = y + (int)lroundf(cosf(th) * len);
@@ -338,14 +349,14 @@ static void drawRadar(const Settings& s) {
     }
   }
 
-  // Third pass: plane icons on top of tags/vectors. In dense mode a small
+  // Third pass: plane icons on top of tags/vectors. Beyond the tier, a small
   // arrow pointing along the track replaces the plane silhouette.
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
     if (a.distKm > range) continue;
     int x, y;
     polar(a.distKm / range * RR, a.bearingDeg, x, y);
-    if (dense) {
+    if (i >= full) {
       if (!isnan(a.track)) {
         const float th = a.track * (float)PI / 180.0f;
         const float ct = cosf(th), st = sinf(th);
@@ -385,6 +396,7 @@ void RadarMode::begin(const Settings& s) {
   radarInit(s);
   renderedOk_ = 0xFFFFFFFF;
   renderedError_ = false;
+  fullLimit_ = 0;
   needRender_ = true;
 }
 
@@ -392,6 +404,7 @@ void RadarMode::invalidate(const Settings& s) {
   radarInit(s);
   radarForceRefresh();
   renderedOk_ = 0xFFFFFFFF;
+  fullLimit_ = 0;
   needRender_ = true;
 }
 
@@ -400,7 +413,7 @@ void RadarMode::render(const Settings& s) {
     gfxMessage("Plane radar", "Set home location", C_YELLOW);
     return;
   }
-  drawRadar(s);
+  drawRadar(s, fullLimit_);
 }
 
 void RadarMode::service(const Settings& s) {

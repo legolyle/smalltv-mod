@@ -181,7 +181,9 @@ struct RadarSettings {
 
   bool     showLabels;    // callsign + altitude next to each aircraft
   uint8_t  maxAircraft;   // runtime cap, <= MAX_AIRCRAFT (memory/display tradeoff)
-  uint8_t  denseAfter;    // arrows/trails above this many; 0 = never
+  uint8_t  denseAfter;    // reduce full icons above this many; 0 = never
+  uint8_t  denseRelease;  // restore full icons below this many (hysteresis)
+  uint8_t  fullIcons;     // nearest aircraft drawn as full planes + labels
   bool     showVectors;   // speed/heading vector line
   bool     showRimDots;   // aircraft beyond the ring as bearing dots on the rim
   bool     showMap;       // the rain map file under the radar (ESP32, map uploaded from the Rain tab)

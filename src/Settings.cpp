@@ -433,6 +433,8 @@ void RadarSettings::setDefaults() {
   showLabels = true;
   maxAircraft = DEFAULT_RADAR_AIRCRAFT;
   denseAfter = DEFAULT_RADAR_DENSE_AFTER;
+  denseRelease = DEFAULT_RADAR_DENSE_RELEASE;
+  fullIcons = DEFAULT_RADAR_FULL_ICONS;
   showVectors = true;
   showRimDots = true;
   showMap = true;
@@ -466,6 +468,8 @@ void RadarSettings::toJson(JsonObject o) const {
   o["showLabels"]  = showLabels;
   o[F("maxAircraft")] = maxAircraft;
   o[F("denseAfter")] = denseAfter;
+  o[F("denseRelease")] = denseRelease;
+  o[F("fullIcons")] = fullIcons;
   o["showVectors"] = showVectors;
   o["showRimDots"] = showRimDots;
   o[F("showMap")] = showMap;
@@ -521,6 +525,8 @@ void RadarSettings::fromJson(JsonObjectConst o) {
   if (o["showLabels"].is<bool>())  showLabels = o["showLabels"];
   if (o[F("maxAircraft")].is<int>()) maxAircraft = constrain((int)o[F("maxAircraft")], 8, MAX_AIRCRAFT);
   if (o[F("denseAfter")].is<int>()) denseAfter = constrain((int)o[F("denseAfter")], 0, MAX_AIRCRAFT);
+  if (o[F("denseRelease")].is<int>()) denseRelease = constrain((int)o[F("denseRelease")], 0, MAX_AIRCRAFT);
+  if (o[F("fullIcons")].is<int>()) fullIcons = constrain((int)o[F("fullIcons")], 1, MAX_AIRCRAFT);
   if (o["showVectors"].is<bool>()) showVectors = o["showVectors"];
   if (o["showRimDots"].is<bool>()) showRimDots = o["showRimDots"];
   if (o[F("showMap")].is<bool>()) showMap = o[F("showMap")];

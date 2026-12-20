@@ -432,8 +432,13 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    <input id="radarMinAlt" type="number" min="0" max="60000" step="100">
    <small class="hint">Drops ground traffic (parked/taxiing) and low flights. Try <code>500</code> to hide anything on or near the ground.</small>
    <div class="chk" style="margin-top:12px"><input id="showLabels" type="checkbox"><label>Callsign &amp; altitude labels</label></div>
-   <label>Switch to arrows/trails at (aircraft, 0 = never)</label>
-   <input id="radarDenseAfter" type="number" min="0" max="128" step="1">
+   <label>Full plane icons + labels: nearest</label>
+   <input id="radarFullIcons" type="number" min="1" max="128" step="1">
+   <div class="row">
+    <div><label>Reduce above</label><input id="radarDenseAfter" type="number" min="0" max="128" step="1"></div>
+    <div><label>Restore below</label><input id="radarDenseRelease" type="number" min="0" max="128" step="1"></div>
+   </div>
+   <small class="hint">The nearest N keep full plane icons and labels; every farther aircraft becomes a small arrow with a short trail. Reduce above the high count, restore below the low count (hysteresis prevents flapping). Set Reduce above to 0 to always keep planes.</small>
    <div class="chk"><input id="showVectors" type="checkbox"><label>Speed / heading vectors</label></div>
    <div class="chk"><input id="showRimDots" type="checkbox"><label>Off-screen traffic dots on the rim</label></div>
    <div id="radarMapSlot"></div>
@@ -823,7 +828,7 @@ function loadConfig(){return j('/api/config').then(function(c){C=c;
  sv('radarWebhookUrl',r.webhookUrl);
  sv('radarSupplementUrl',r.supplementUrl);
  sc('radarSupplementEnabled',r.supplementEnabled!==false);
- sc('showLabels',r.showLabels); sv('radarDenseAfter',r.denseAfter!=null?r.denseAfter:24); sv('radarMaxAircraft',r.maxAircraft||128); sc('showVectors',r.showVectors); sc('showRimDots',r.showRimDots);
+ sc('showLabels',r.showLabels); sv('radarFullIcons',r.fullIcons||12); sv('radarDenseAfter',r.denseAfter!=null?r.denseAfter:24); sv('radarDenseRelease',r.denseRelease!=null?r.denseRelease:18); sv('radarMaxAircraft',r.maxAircraft||128); sc('showVectors',r.showVectors); sc('showRimDots',r.showRimDots);
  sv('radarUiScale',r.uiScale!=null?r.uiScale:1);
  sv('radarMinAlt',r.minAltFt!=null?r.minAltFt:0);
  sv('radarMarkerColor',r.markerColor||'#ff0000');
@@ -1022,7 +1027,7 @@ function collect(){
    webhookUrl:gv('radarWebhookUrl'),
    supplementUrl:gv('radarSupplementUrl'),
    supplementEnabled:gc('radarSupplementEnabled'),
-   showLabels:gc('showLabels'), denseAfter:numIn(gv('radarDenseAfter'),24,0,128), maxAircraft:numIn(gv('radarMaxAircraft'),128,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
+   showLabels:gc('showLabels'), denseAfter:numIn(gv('radarDenseAfter'),24,0,128), denseRelease:numIn(gv('radarDenseRelease'),18,0,128), fullIcons:numIn(gv('radarFullIcons'),12,1,128), maxAircraft:numIn(gv('radarMaxAircraft'),128,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
    uiScale:parseInt(gv('radarUiScale'))||0, minAltFt:parseInt(gv('radarMinAlt'))||0,
    markerColor:gv('radarMarkerColor')||'#ff0000',
    lineColor:gv('radarLineColor')||'#424142',
