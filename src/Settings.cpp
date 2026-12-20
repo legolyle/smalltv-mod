@@ -224,6 +224,7 @@ void ButtonSettings::setDefaults() {
   sensitivity = DEFAULT_BTN_SENS;
   shortAction = DEFAULT_BTN_SHORT;
   doubleAction = DEFAULT_BTN_DOUBLE;
+  tripleAction = DEFAULT_BTN_TRIPLE;
   longAction  = DEFAULT_BTN_LONG;
 }
 
@@ -231,6 +232,7 @@ void ButtonSettings::toJson(JsonObject o) const {
   o["sensitivity"] = sensitivity;
   o["shortAction"] = shortAction;
   o["doubleAction"] = doubleAction;
+  o["tripleAction"] = tripleAction;
   o["longAction"]  = longAction;
 }
 
@@ -238,6 +240,7 @@ void ButtonSettings::fromJson(JsonObjectConst o) {
   if (o["sensitivity"].is<int>()) sensitivity = constrain((int)o["sensitivity"], 50, 99);
   if (o["shortAction"].is<int>()) shortAction = constrain((int)o["shortAction"], 0, BTN_ACT_MAX);
   if (o["doubleAction"].is<int>()) doubleAction = constrain((int)o["doubleAction"], 0, BTN_ACT_MAX);
+  if (o["tripleAction"].is<int>()) tripleAction = constrain((int)o["tripleAction"], 0, BTN_ACT_MAX);
   if (o["longAction"].is<int>())  longAction  = constrain((int)o["longAction"],  0, BTN_ACT_MAX);
 }
 
@@ -421,10 +424,15 @@ void RadarSettings::setDefaults() {
   source = DEFAULT_RADAR_SRC;
   webhookUrl = "";
   supplementUrl = "";
+  supplementEnabled = true;
   rangeKm = DEFAULT_RADAR_RANGE_KM;
+  maxRangeKm = DEFAULT_RADAR_MAX_KM;
+  rangeSteps = DEFAULT_RADAR_STEPS;
   pollSec = DEFAULT_RADAR_POLL_SEC;
   unitsMi = false;
   showLabels = true;
+  maxAircraft = DEFAULT_RADAR_AIRCRAFT;
+  denseAfter = DEFAULT_RADAR_DENSE_AFTER;
   showVectors = true;
   showRimDots = true;
   showMap = true;
@@ -449,10 +457,15 @@ void RadarSettings::toJson(JsonObject o) const {
                    : (source == RADAR_SRC_ADSBLOL) ? "adsblol" : "adsbfi";
   o["webhookUrl"]  = webhookUrl;
   o[F("supplementUrl")] = supplementUrl;
+  o[F("supplementEnabled")] = supplementEnabled;
   o["rangeKm"]     = rangeKm;
+  o[F("maxRangeKm")] = maxRangeKm;
+  o[F("rangeSteps")] = rangeSteps;
   o["pollSec"]     = pollSec;
   o["unitsMi"]     = unitsMi;
   o["showLabels"]  = showLabels;
+  o[F("maxAircraft")] = maxAircraft;
+  o[F("denseAfter")] = denseAfter;
   o["showVectors"] = showVectors;
   o["showRimDots"] = showRimDots;
   o[F("showMap")] = showMap;
@@ -494,11 +507,20 @@ void RadarSettings::fromJson(JsonObjectConst o) {
   }
   if (o["webhookUrl"].is<const char*>()) webhookUrl = o["webhookUrl"].as<String>();
   if (o[F("supplementUrl")].is<const char*>()) supplementUrl = o[F("supplementUrl")].as<String>();
+  if (o[F("supplementEnabled")].is<bool>()) supplementEnabled = o[F("supplementEnabled")];
   if (supplementUrl.length() >= MAX_URL_LEN) supplementUrl.remove(MAX_URL_LEN - 1);
-  if (o["rangeKm"].is<int>())    rangeKm = constrain((int)o["rangeKm"], 1, 500);
+  if (o["rangeKm"].is<int>())    rangeKm = constrain((int)o["rangeKm"], 1, RADAR_RANGE_MAX_KM);
+  const bool hasMax = o[F("maxRangeKm")].is<int>();
+  if (hasMax) maxRangeKm = constrain((int)o[F("maxRangeKm")], 1, RADAR_RANGE_MAX_KM);
+  else if (rangeKm > maxRangeKm) maxRangeKm = rangeKm;   // upgrade: keep the stored range usable
+  if (hasMax && rangeKm > maxRangeKm) rangeKm = maxRangeKm;
+  if (o[F("rangeSteps")].is<const char*>()) rangeSteps = o[F("rangeSteps")].as<String>();
+  if (rangeSteps.length() >= MAX_RANGE_STEPS_LEN) rangeSteps.remove(MAX_RANGE_STEPS_LEN - 1);
   if (o["pollSec"].is<int>())    pollSec = constrain((int)o["pollSec"], 3, 3600);
   if (o["unitsMi"].is<bool>())   unitsMi = o["unitsMi"];
   if (o["showLabels"].is<bool>())  showLabels = o["showLabels"];
+  if (o[F("maxAircraft")].is<int>()) maxAircraft = constrain((int)o[F("maxAircraft")], 8, MAX_AIRCRAFT);
+  if (o[F("denseAfter")].is<int>()) denseAfter = constrain((int)o[F("denseAfter")], 0, MAX_AIRCRAFT);
   if (o["showVectors"].is<bool>()) showVectors = o["showVectors"];
   if (o["showRimDots"].is<bool>()) showRimDots = o["showRimDots"];
   if (o[F("showMap")].is<bool>()) showMap = o[F("showMap")];

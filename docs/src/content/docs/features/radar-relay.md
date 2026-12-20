@@ -65,7 +65,7 @@ Home Assistant serves `/local/` files with a long cache lifetime. The SmallTV do
 
 Paste the block into an existing site that listens on port 80 and reload the server. The URL is `http://<host>/smalltv-radar`.
 
-Neither server can do arithmetic, so they ask the feed for a radius of `dist` nautical miles instead of converting. That is a circle 1.85 times the range. The device keeps the nearest 24 aircraft and draws the ones outside the ring as dots on its edge, so the screen looks the same.
+Neither server can do arithmetic, so they ask the feed for a radius of `dist` nautical miles instead of converting. That is a circle 1.85 times the range. The device keeps its configured nearest cap (default 64, max 128) and draws the ones outside the ring as dots on its edge, so the screen looks the same.
 
 Both configs accept only numbers in `lat`, `lon` and `dist` and answer anything else with 400.
 

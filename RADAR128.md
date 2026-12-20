@@ -56,8 +56,9 @@ Defaults on this board (web UI → Display → Button):
 
 | Press | Action |
 |---|---|
-| short | cycle radar range 5 / 10 / 15 / 25 / 50 / 75 / 100 km |
+| short | cycle the configured range steps (default 5/10/15/25/50/75/100/150/200/250/300/400/460 km; Max range caps them) |
 | double | toggle radar ↔ weather |
+| triple | toggle the public ADS-B supplement on/off |
 | long | toggle radar ↔ weather |
 
 The mode chosen with the button is saved, so the device boots into it. Every
@@ -90,9 +91,20 @@ the supplement, then merges them:
 
 - duplicate ICAO addresses are dropped
 - the primary (local) position wins
-- the merged list is sorted by distance and capped at `MAX_AIRCRAFT`
+- the merged list is sorted by distance and capped at `radar.maxAircraft`
+  (default 64, compile-time ceiling 128; 200 does not fit the ESP8266 safely)
+- when traffic exceeds the cap, the radar count reads `N ac MAX` and the web UI
+  shows a warning instead of silently hiding aircraft
+- above `radar.denseAfter` (default 24, 0 = never) labels are hidden and each
+  aircraft becomes a small arrow with a short trail; below it the plane icons
+  and callsign/FL tags return
 - `/api/status` reports `radar.supplement` with its own stage, HTTP code,
-  `seenAc` and `added`
+  `seenAc` and `added`, plus `radar.truncated`
+
+Range is capped at **460 km** (250 nm is 463 km; the public APIs refuse more).
+The web UI's Max range follows the radar km/mi unit choice, and the
+comma-separated **Button range steps** field controls both the dropdown and the
+button cycle (460 km is always appended as the top step).
 
 Run `tools/radar-merge/adsb-public-feed` on a LAN host (port 8083). It caches
 adsb.lol/adsb.fi for 10 s and serves normalized JSON over plain HTTP. Point the

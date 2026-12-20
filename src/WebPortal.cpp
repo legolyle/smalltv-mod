@@ -311,6 +311,7 @@ static void handleGetConfig() {
   feat["ticker"] = (bool)WITH_TICKER;
   feat["usage"]  = (bool)WITH_USAGE;
   feat["radar"]  = (bool)WITH_RADAR;
+  feat["radarMaxAircraft"] = MAX_AIRCRAFT;
   feat["rain"]   = (bool)WITH_RAIN;
   feat["weather"] = (bool)WITH_WEATHER;
   feat["ha"]     = (bool)WITH_HA;
@@ -503,6 +504,7 @@ static void handleStatus() {
   // Report the last poll's outcome even when older aircraft remain cached.
   smalltv::StatusRadar r;
   r.count = radarCount();          // aircraft currently retained, possibly cached
+  r.maxAircraft = radarEffectiveMaxAircraft();
   r.error = radarError();
   r.stage = radarStageName();      // why the last poll produced what it did
   r.seenAc = radarSeenAc();        // accepted array count; reset at fetch start
@@ -512,8 +514,10 @@ static void handleStatus() {
   if (radarLastTryMs()) { r.hasTried = true; r.triedAgo = (millis() - radarLastTryMs()) / 1000; }
   if (radarLastOkMs())  { r.hasOk = true;    r.okAgo    = (millis() - radarLastOkMs()) / 1000; }
   r.url = radarLastUrl().c_str();
+  r.truncated = radarTruncated();
   if (S->radar.supplementUrl.length() >= 8) {
     r.suppUrl = radarSupplementLastUrl().c_str();
+    r.suppEnabled = S->radar.supplementEnabled;
     r.suppError = radarSupplementError();
     r.suppStage = radarSupplementStageName();
     r.suppHttp = radarSupplementHttp();

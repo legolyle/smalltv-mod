@@ -41,6 +41,8 @@ uint16_t    radarTlsRx();                // chosen ESP8266 TLS buffer; 0 before 
 uint16_t    radarSeenAc();               // accepted array count, capped at 65535; reset on fetch
 uint32_t    radarLastTryMs();            // millis() of the last attempt
 const String& radarLastUrl();            // URL of the last attempt (which feed, what range)
+bool        radarTruncated();            // nearest-cap list dropped more distant traffic
+uint8_t     radarEffectiveMaxAircraft(); // cap after the heap guard (<= radar.maxAircraft)
 
 // Optional second feed (radar.supplementUrl): a LAN relay for a public ADS-B
 // feed. The local/primary feed wins on a duplicate ICAO address.

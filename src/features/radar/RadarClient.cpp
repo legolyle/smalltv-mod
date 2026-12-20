@@ -16,7 +16,7 @@
 // so an image with the radar compiled in but switched off does not pay for it
 // (#134: that heap is what the ticker's HTTPS fetch is short of).
 struct RadarHeap {
-  Aircraft   ac[MAX_AIRCRAFT];   // kept sorted nearest-first
+  Aircraft* ac = nullptr;        // kept sorted nearest-first, g_maxAircraft long
   // TLS session resumption: the first handshake stores its parameters here and
   // later connects to the same feed resume without the full ECDHE exchange,
   // which is both the slow part and the allocation peak on this chip. cash.ch
@@ -25,6 +25,8 @@ struct RadarHeap {
   TlsSession session;
 };
 static RadarHeap* g_heap = nullptr;
+static uint8_t  g_maxAircraft = DEFAULT_RADAR_AIRCRAFT;
+static uint8_t  g_heapCap = 0;   // g_maxAircraft the current array was sized for
 static uint8_t  g_count = 0;
 static uint32_t g_lastOkMs = 0;
 static bool     g_error = false;
@@ -55,6 +57,7 @@ static const char* g_parseError = "";  // ArduinoJson static error string; no al
 static uint16_t   g_seenAc = 0;
 static uint32_t   g_lastTryMs = 0;
 static String     g_lastUrl;
+static bool       g_truncated = false;   // the nearest-24 list dropped traffic
 
 // The optional second feed (public ADS-B relay). Kept apart from the primary
 // diagnostics so /api/status can say which one failed.
@@ -79,6 +82,8 @@ uint16_t      radarTlsRx()     { return g_tlsRx; }
 uint16_t      radarSeenAc()    { return g_seenAc; }
 uint32_t      radarLastTryMs() { return g_lastTryMs; }
 const String& radarLastUrl()   { return g_lastUrl; }
+bool          radarTruncated() { return g_truncated; }
+uint8_t       radarEffectiveMaxAircraft() { return g_maxAircraft; }
 
 bool         radarSupplementError()    { return g_suppError; }
 RadarStage   radarSupplementStage()    { return g_suppStage; }
@@ -130,23 +135,54 @@ static bool radarWanted(const Settings& s) {
   return s.mode == MODE_RADAR || (s.mode == MODE_CAROUSEL && s.carouselRadar);
 }
 
-// Takes the heap part when there is none. False when it does not fit.
-static bool radarHeapTake() {
-  if (!g_heap) g_heap = new (std::nothrow) RadarHeap();
-  return g_heap != nullptr;
+// The requested cap is lowered if the free heap cannot hold it plus a healthy
+// reserve for WiFi, the web server and the parser. This is a guard, not a
+// promise: the allocation itself is still checked and a failure is reported as
+// a low-heap poll, never a crash.
+static uint8_t safeMaxAircraft(uint8_t requested) {
+  const size_t per = sizeof(Aircraft);
+  uint8_t cap = requested;
+  while (cap > 8) {
+    const size_t freeHeap = ESP.getFreeHeap();
+    if (freeHeap > (size_t)cap * per + 20000UL) break;
+    cap -= 8;
+  }
+  return cap < 8 ? 8 : cap;
 }
 
 static void radarHeapGive() {
-  delete g_heap;
-  g_heap = nullptr;
+  if (g_heap) {
+    delete[] g_heap->ac;
+    delete g_heap;
+    g_heap = nullptr;
+  }
+  g_heapCap = 0;
   g_tlsRx = 0;                 // the session went with it: probe again
   g_tlsProbedHost = nullptr;
   g_tlsNoMfln = false;
 }
 
+// Takes the heap part when there is none (or when the cap changed). False when
+// the array does not fit; the caller reports that and retries later.
+static bool radarHeapTake() {
+  if (g_heap && g_heapCap == g_maxAircraft) return true;
+  radarHeapGive();
+  g_maxAircraft = safeMaxAircraft(g_maxAircraft);
+  g_heap = new (std::nothrow) RadarHeap();
+  if (g_heap) g_heap->ac = new (std::nothrow) Aircraft[g_maxAircraft];
+  if (!g_heap || !g_heap->ac) {
+    radarHeapGive();
+    return false;
+  }
+  g_heapCap = g_maxAircraft;
+  return true;
+}
+
 void radarInit(const Settings& s) {
   // At boot and on every settings save: taken while the boot heap is still
-  // whole, given back as soon as the radar is switched off.
+  // whole, given back as soon as the radar is switched off. The requested cap
+  // is lowered by radarHeapTake() if the heap cannot afford it.
+  g_maxAircraft = constrain((int)s.radar.maxAircraft, 8, MAX_AIRCRAFT);
   if (radarWanted(s)) radarHeapTake();
   else                radarHeapGive();
   // A feed found without MFLN is probed again after a save: the user may have
@@ -181,12 +217,18 @@ static void geo(float homeLat, float homeLon, float lat, float lon,
 }
 
 // Keep the array sorted ascending by distance, holding at most MAX_AIRCRAFT.
-static void insertNearest(Aircraft* list, uint8_t& count, const Aircraft& t) {
-  if (count == MAX_AIRCRAFT && t.distKm >= list[count - 1].distKm) return;
-  uint8_t i = (count < MAX_AIRCRAFT) ? count : (uint8_t)(MAX_AIRCRAFT - 1);
+// `dropped` (when given) says the list was full and this aircraft was farther
+// than the last one kept, i.e. the screen is showing only the nearest MAX_AIRCRAFT.
+static void insertNearest(Aircraft* list, uint8_t& count, const Aircraft& t,
+                          uint8_t limit, bool* dropped = nullptr) {
+  if (count >= limit && t.distKm >= list[count - 1].distKm) {
+    if (dropped) *dropped = true;
+    return;
+  }
+  uint8_t i = (count < limit) ? count : (uint8_t)(limit - 1);
   while (i > 0 && list[i - 1].distKm > t.distKm) { list[i] = list[i - 1]; i--; }
   list[i] = t;
-  if (count < MAX_AIRCRAFT) count++;
+  if (count < limit) count++;
 }
 
 // Supplement merge: the local receiver sees some aircraft the public network
@@ -207,7 +249,7 @@ static uint8_t mergeAircraft(const Aircraft* src, uint8_t n) {
       if (sameAircraft(src[i], g_heap->ac[j])) { dup = true; break; }
     if (dup) continue;
     const uint8_t before = g_count;
-    insertNearest(g_heap->ac, g_count, src[i]);
+    insertNearest(g_heap->ac, g_count, src[i], g_maxAircraft, &g_truncated);
     if (g_count > before) added++;
   }
   return added;
@@ -378,7 +420,7 @@ static void collectAircraft(const Settings& s, JsonObjectConst a,
   strlcpy(t.callsign, flight, sizeof(t.callsign));
   trimTail(t.callsign);
   geo(radarLat(s), radarLon(s), t.lat, t.lon, t.distKm, t.bearingDeg);
-  insertNearest(pending, count, t);
+  insertNearest(pending, count, t, g_maxAircraft, &g_truncated);
 }
 
 static bool parseAircraftArray(const Settings& s, RadarJsonInput& input,
@@ -415,16 +457,17 @@ __attribute__((noinline)) static bool parseAdsb(const Settings& s, Stream& strea
 #if defined(SMALLTV_FAMILY_ESP8266)
   // Keep the measured SDK reserve in total heap; only the actual parser
   // allocation, including its header, needs to fit in the largest block.
-  RadarJsonAllocator allocator(4 * 1024, WifiReserveFreeHeap, radarFreeHeap,
+  RadarJsonAllocator allocator((size_t)MAX_AIRCRAFT * sizeof(Aircraft) + 4096,
+                               WifiReserveFreeHeap, radarFreeHeap,
                                malloc, realloc, free, radarMaxBlock);
 #else
-  RadarJsonAllocator allocator(4 * 1024);
+  RadarJsonAllocator allocator((size_t)MAX_AIRCRAFT * sizeof(Aircraft) + 4096);
 #endif
-  struct Pending { Aircraft values[MAX_AIRCRAFT]; };
-  void* memory = allocator.allocate(sizeof(Pending));
+  const size_t pendingBytes = sizeof(Aircraft) * g_maxAircraft;
+  void* memory = allocator.allocate(pendingBytes);
   if (!memory) return parseFailure("NoMemory");
-  auto release = [&allocator](Pending* p) { p->~Pending(); allocator.deallocate(p); };
-  std::unique_ptr<Pending, decltype(release)> pending(new(memory) Pending, release);
+  auto release = [&allocator](Aircraft* p) { allocator.deallocate(p); };
+  std::unique_ptr<Aircraft, decltype(release)> pending(static_cast<Aircraft*>(memory), release);
   JsonDocument filter(&allocator);
   for (const char* key : {"lat", "lon", "track", "gs", "flight", "hex", "alt_baro"})
     filter[key] = true;
@@ -450,7 +493,7 @@ __attribute__((noinline)) static bool parseAdsb(const Settings& s, Stream& strea
     if (ac) sawAc = true;
     if (aircraft) sawAircraft = true;
     if ((ac || (aircraft && !primary)) && input.nonSpace() == '[') {
-      if (!parseAircraftArray(s, input, doc, filter, pending->values, count, seen)) return false;
+      if (!parseAircraftArray(s, input, doc, filter, pending.get(), count, seen)) return false;
       found = true;
       if (ac) primary = true;  // API ac takes precedence, whichever key arrives first.
     } else if (!skipJsonValue(input, doc)) return false;
@@ -463,13 +506,13 @@ __attribute__((noinline)) static bool parseAdsb(const Settings& s, Stream& strea
   // incomplete arrays or trailing metadata leave the previous results intact.
   if (merge) {
     g_suppSeen = seen;
-    g_suppAdded = mergeAircraft(pending->values, count);
+    g_suppAdded = mergeAircraft(pending.get(), count);
     g_lastOkMs = millis();          // at least one feed answered with data
     // The caller snapshots the primary stage around this fetch, so writing it
     // here is what /api/status reports for the supplement itself.
     g_stage = count ? RADAR_OK : seen ? RADAR_FILTERED_ALL : RADAR_NO_AC;
   } else {
-    memcpy(g_heap->ac, pending->values, count * sizeof(Aircraft));
+    memcpy(g_heap->ac, pending.get(), count * sizeof(Aircraft));
     g_count = count;
     g_seenAc = seen;
     g_lastOkMs = millis();
@@ -551,6 +594,7 @@ void radarService(const Settings& s) {
 
   if ((int32_t)(millis() - g_nextPollMs) < 0) return;
   g_nextPollMs = millis() + (uint32_t)s.radar.pollSec * 1000UL;
+  g_truncated = false;   // recomputed from this poll's primary + supplement
 
   // Not taken at the save that switched the radar on (no room then): again
   // now, and the poll is skipped like any short heap while it does not fit.
@@ -565,7 +609,7 @@ void radarService(const Settings& s) {
   // Optional public supplement over the LAN relay. It never replaces the
   // primary feed: it only adds aircraft the local receiver could not see.
   bool suppOk = false;
-  if (s.radar.supplementUrl.length() >= 8) {
+  if (s.radar.supplementEnabled && s.radar.supplementUrl.length() >= 8) {
     String suppUrl = buildSupplementUrl(s);
     g_suppLastTryMs = millis();
     g_suppUrl = suppUrl;
@@ -588,6 +632,13 @@ void radarService(const Settings& s) {
     g_seenAc = savedSeen;
     g_parseError = savedErr;
     g_lastUrl = savedUrl;
+  } else if (!s.radar.supplementEnabled) {
+    // The button switched the public feed off: forget its last result so the
+    // status does not keep showing aircraft that are no longer merged.
+    g_suppError = false;
+    g_suppStage = RADAR_IDLE;
+    g_suppSeen = 0;
+    g_suppAdded = 0;
   }
 
   if (!primaryOk && suppOk) {

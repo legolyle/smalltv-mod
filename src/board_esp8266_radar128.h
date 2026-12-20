@@ -51,4 +51,5 @@
 // persisting the mode). Values are BTN_ACT_*; see config.h.
 #define BTN_DEFAULT_SHORT   7   // BTN_ACT_RANGE
 #define BTN_DEFAULT_DOUBLE  8   // BTN_ACT_TOGGLE_WX
+#define BTN_DEFAULT_TRIPLE  13  // BTN_ACT_TOGGLE_PUBLIC
 #define BTN_DEFAULT_LONG    8   // BTN_ACT_TOGGLE_WX

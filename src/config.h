@@ -175,7 +175,8 @@
 #define BTN_ACT_RADAR     10   // show the plane radar
 #define BTN_ACT_BRIGHTNESS 11  // cycle brightness 25/50/75/100 %
 #define BTN_ACT_REFRESH   12   // refresh the active feeds now
-#define BTN_ACT_MAX        BTN_ACT_REFRESH
+#define BTN_ACT_TOGGLE_PUBLIC 13 // enable/disable the public ADS-B supplement
+#define BTN_ACT_MAX        BTN_ACT_TOGGLE_PUBLIC
 
 #define BTN_LONG_MS       1000 // held this long: a long press, run then, while still held
 #define BTN_INFO_MS       4000 // how long the network-info screen stays up
@@ -217,6 +218,13 @@
 #define DEFAULT_BTN_DOUBLE BTN_DEFAULT_DOUBLE
 #else
 #define DEFAULT_BTN_DOUBLE BTN_ACT_NONE
+#endif
+#endif
+#ifndef DEFAULT_BTN_TRIPLE
+#ifdef BTN_DEFAULT_TRIPLE
+#define DEFAULT_BTN_TRIPLE BTN_DEFAULT_TRIPLE
+#else
+#define DEFAULT_BTN_TRIPLE BTN_ACT_NONE
 #endif
 #endif
 
@@ -420,7 +428,9 @@
 #endif
 
 // Bound RAM: nearest N aircraft kept/drawn, and a few home-area airports.
-#define MAX_AIRCRAFT     24
+#define MAX_AIRCRAFT     128  // compile-time ceiling; radar.maxAircraft picks the runtime cap
+#define DEFAULT_RADAR_AIRCRAFT 64
+#define DEFAULT_RADAR_DENSE_AFTER 24  // arrows/trails above this many; 0 = never
 #define MAX_AIRPORTS      6
 #define MAX_ICAO_LEN      8      // ICAO ident + NUL (e.g. "LSZH")
 
@@ -428,6 +438,11 @@
 #define DEFAULT_RADAR_LAT       0.0f
 #define DEFAULT_RADAR_LON       0.0f
 #define DEFAULT_RADAR_RANGE_KM  20
+#define RADAR_RANGE_MAX_KM     460   // 250 nm is 463 km; stay just under the public API limit
+#define DEFAULT_RADAR_MAX_KM   100   // web UI / button range ceiling
+#define DEFAULT_RADAR_STEPS    "5,10,15,25,50,75,100,150,200,250,300,400,460"
+#define MAX_RANGE_STEPS        16
+#define MAX_RANGE_STEPS_LEN    96
 #define DEFAULT_RADAR_POLL_SEC  10     // seconds; minimum 3 s stays below the ~1 req/s public limit
 
 // ---------------------------------------------------------------------------

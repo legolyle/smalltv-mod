@@ -225,6 +225,11 @@ static void drawRadar(const Settings& s) {
   }
 
   const uint8_t n = radarCount();
+  // Labels and large silhouettes are the clutter at high density. Above the
+  // configured denseAfter count, labels are hidden and a small arrow with a
+  // short trail replaces the plane icon. 0 = never switch.
+  const bool dense = s.radar.denseAfter > 0 && n >= s.radar.denseAfter;
+  const bool labels = s.radar.showLabels && !dense;
 
   // Round-screen overlays inside the visible circle: range bottom centre,
   // aircraft count under the N marker.
@@ -236,8 +241,9 @@ static void drawRadar(const Settings& s) {
   const int rx = CX - rw / 2;
   const int ry = CY + RR - 8 - rh;
 
-  char cnt[12];
-  snprintf(cnt, sizeof(cnt), "%d ac", n);
+  char cnt[16];
+  const bool truncated = radarTruncated();
+  snprintf(cnt, sizeof(cnt), truncated ? "%d ac MAX" : "%d ac", n);
   const int cw = gfxTextW(cnt, 1);
   const int cx = CX - cw / 2;
   const int cy = CY - RR + 18;
@@ -255,7 +261,7 @@ static void drawRadar(const Settings& s) {
   uint8_t nPlaced = 0;
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
-    if (a.distKm > range || !s.radar.showLabels || !a.callsign[0]) continue;
+    if (a.distKm > range || !labels || !a.callsign[0]) continue;
     int x, y;
     polar(a.distKm / range * RR, a.bearingDeg, x, y);
     int csW = (int)strlen(a.callsign) * GFX_FONT_W * labelSize;
@@ -298,9 +304,18 @@ static void drawRadar(const Settings& s) {
       polar(a.distKm / range * RR, a.bearingDeg, x, y);
       float th = a.track * (float)PI / 180.0f;
       float len = constrain(a.gs * 0.08f, 6.0f, 24.0f) * k;
-      int ex = x + (int)lroundf(sinf(th) * len);
-      int ey = y - (int)lroundf(cosf(th) * len);
-      gfx->drawLine(x, y, ex, ey, vectorColor);
+      int ex, ey;
+      if (dense) {
+        // Dense mode: a short trail behind the arrow, not a leader line.
+        len = 9.0f;
+        ex = x - (int)lroundf(sinf(th) * len);
+        ey = y + (int)lroundf(cosf(th) * len);
+        gfx->drawLine(x, y, ex, ey, vectorColor);
+      } else {
+        ex = x + (int)lroundf(sinf(th) * len);
+        ey = y - (int)lroundf(cosf(th) * len);
+        gfx->drawLine(x, y, ex, ey, vectorColor);
+      }
     }
   }
 
@@ -323,14 +338,27 @@ static void drawRadar(const Settings& s) {
     }
   }
 
-  // Third pass: plane icons on top of tags/vectors.
+  // Third pass: plane icons on top of tags/vectors. In dense mode a small
+  // arrow pointing along the track replaces the plane silhouette.
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
     if (a.distKm > range) continue;
     int x, y;
     polar(a.distKm / range * RR, a.bearingDeg, x, y);
-    if (!isnan(a.track)) planeIcon(gfx, x, y, a.track, k, markerColor);
-    else                 gfx->fillCircle(x, y, scaleR(4, k), markerColor);
+    if (dense) {
+      if (!isnan(a.track)) {
+        const float th = a.track * (float)PI / 180.0f;
+        const float ct = cosf(th), st = sinf(th);
+        const float ak = (k > 1.0f) ? 1.0f : k;
+        triLocal(gfx, x, y, ct, st, ak, 0.0f, -5.0f, 3.2f, 3.5f, -3.2f, 3.5f, markerColor);
+      } else {
+        gfx->fillCircle(x, y, scaleR(2, k), markerColor);
+      }
+    } else if (!isnan(a.track)) {
+      planeIcon(gfx, x, y, a.track, k, markerColor);
+    } else {
+      gfx->fillCircle(x, y, scaleR(4, k), markerColor);
+    }
   }
 
   // Home marker on top.
@@ -345,7 +373,7 @@ static void drawRadar(const Settings& s) {
 
   gfx->fillRect(cx - 2, cy - 1, cw + 4, GFX_FONT_H + 2, C_BLACK);
   gfx->setTextSize(1);
-  gfx->setTextColor(textColor);
+  gfx->setTextColor(truncated ? C_YELLOW : textColor);
   gfx->setCursor(cx, cy);
   gfx->print(cnt);
 

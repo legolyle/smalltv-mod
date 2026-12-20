@@ -89,4 +89,4 @@ The Custom webhook source can read a receiver's `aircraft.json` directly over pl
 
 ## Parsing and failure handling
 
-The radar keeps the nearest 24 aircraft from any of these sources and feed formats. If a poll fails, the previous aircraft stay on screen and the Status tab reports the error.
+The radar keeps the nearest configured number of aircraft (default 64, max 128) from any of these sources and feed formats. If a poll fails, the previous aircraft stay on screen and the Status tab reports the error.

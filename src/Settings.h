@@ -172,11 +172,16 @@ struct RadarSettings {
   uint8_t  source;        // RADAR_SRC_ADSBFI, RADAR_SRC_ADSBLOL or RADAR_SRC_WEBHOOK
   String   webhookUrl;    // LAN proxy base URL (when source=webhook)
   String   supplementUrl; // optional second feed (public ADS-B LAN relay)
+  bool     supplementEnabled; // button/web toggle for the supplement
   uint16_t rangeKm;       // outer ring radius
+  uint16_t maxRangeKm;    // ceiling for the web/button range choices
+  String   rangeSteps;    // comma-separated range presets for the select/button
   uint16_t pollSec;       // refresh period
   bool     unitsMi;       // show distances in miles instead of km
 
   bool     showLabels;    // callsign + altitude next to each aircraft
+  uint8_t  maxAircraft;   // runtime cap, <= MAX_AIRCRAFT (memory/display tradeoff)
+  uint8_t  denseAfter;    // arrows/trails above this many; 0 = never
   bool     showVectors;   // speed/heading vector line
   bool     showRimDots;   // aircraft beyond the ring as bearing dots on the rim
   bool     showMap;       // the rain map file under the radar (ESP32, map uploaded from the Rain tab)
@@ -224,6 +229,7 @@ struct ButtonSettings {
   uint8_t sensitivity;   // press when touchRead < baseline * sensitivity/100 (50..99)
   uint8_t shortAction;   // BTN_ACT_*
   uint8_t doubleAction;  // BTN_ACT_* (digital buttons only)
+  uint8_t tripleAction;  // BTN_ACT_* (digital buttons only)
   uint8_t longAction;    // BTN_ACT_*
 
   void setDefaults();

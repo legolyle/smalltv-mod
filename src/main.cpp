@@ -9,6 +9,7 @@
 //
 // License: WTFPL
 #include <Arduino.h>
+#include <stdlib.h>
 #include "Platform.h"
 #include "config.h"
 #include "BuildInfo.h"
@@ -302,17 +303,49 @@ static void buttonShowRadar() {
   buttonSwitchMode(MODE_RADAR);
 }
 
-// Vendor single-click behaviour: step the radar through its usual ranges.
+// Vendor single-click behaviour: step the radar through the configured range
+// list. The web UI's comma-separated steps are capped by maxRangeKm; maxRangeKm
+// itself is always a step. Empty/invalid input falls back to the standard list.
 static void buttonCycleRange() {
-  static const uint16_t kRanges[] = {5, 10, 15, 25, 50, 75, 100};
-  const uint8_t n = sizeof(kRanges) / sizeof(kRanges[0]);
-  uint8_t idx = 0;
-  while (idx < n && kRanges[idx] < g_settings.radar.rangeKm) idx++;
-  g_settings.radar.rangeKm = kRanges[idx >= n ? 0 : (idx + 1) % n];
+  uint16_t steps[MAX_RANGE_STEPS];
+  uint8_t n = 0;
+  const char* p = g_settings.radar.rangeSteps.c_str();
+  while (p && *p && n < MAX_RANGE_STEPS) {
+    char* end = nullptr;
+    const long v = strtol(p, &end, 10);
+    if (end == p) { p++; continue; }
+    if (v >= 1 && v <= g_settings.radar.maxRangeKm) steps[n++] = (uint16_t)v;
+    p = end;
+  }
+  if (n == 0) {
+    static const uint16_t kFallback[] = {5, 10, 15, 25, 50, 75, 100, 150, 200, 250, 300, 400, 460};
+    for (uint8_t i = 0; i < sizeof(kFallback) / sizeof(kFallback[0]) && n < MAX_RANGE_STEPS; i++)
+      if (kFallback[i] <= g_settings.radar.maxRangeKm) steps[n++] = kFallback[i];
+  }
+  // Sort ascending and drop duplicates.
+  for (uint8_t i = 1; i < n; i++) {
+    const uint16_t key = steps[i];
+    int j = (int)i - 1;
+    while (j >= 0 && steps[j] > key) { steps[j + 1] = steps[j]; j--; }
+    steps[j + 1] = key;
+  }
+  uint8_t m = 0;
+  for (uint8_t i = 0; i < n; i++)
+    if (m == 0 || steps[i] != steps[m - 1]) steps[m++] = steps[i];
+  n = m;
+  const uint16_t maxKm = g_settings.radar.maxRangeKm < 1 ? 1 : g_settings.radar.maxRangeKm;
+  if (n == 0 || steps[n - 1] != maxKm) {
+    if (n < MAX_RANGE_STEPS) steps[n++] = maxKm;
+    else steps[n - 1] = maxKm;
+  }
+  uint8_t next = 0;
+  for (uint8_t i = 0; i < n; i++)
+    if (steps[i] > g_settings.radar.rangeKm) { next = i; break; }
+  g_settings.radar.rangeKm = steps[next];
   saveSettings(g_settings);
 #if WITH_RADAR
   radarForceRefresh();
-  if (g_settings.mode == MODE_RADAR) g_radarMode.wake(g_settings);
+  g_radarMode.wake(g_settings);
 #endif
 }
 
@@ -340,6 +373,19 @@ static void buttonRefresh() {
   if (m) m->wake(g_settings);
 }
 
+// Flip the public ADS-B supplement on or off without touching its URL. The
+// radar repaints from the next poll, so local traffic stays on screen.
+static void buttonTogglePublicData() {
+#if WITH_RADAR
+  g_settings.radar.supplementEnabled = !g_settings.radar.supplementEnabled;
+  saveSettings(g_settings);
+  radarForceRefresh();
+  if (g_settings.mode == MODE_RADAR ||
+      (g_settings.mode == MODE_CAROUSEL && g_settings.carouselRadar))
+    g_radarMode.wake(g_settings);
+#endif
+}
+
 static void buttonAction(uint8_t act) {
   switch (act) {
     case BTN_ACT_SCREEN_OFF: buttonBlinkOff();    break;
@@ -354,6 +400,7 @@ static void buttonAction(uint8_t act) {
     case BTN_ACT_RADAR:      buttonShowRadar();   break;
     case BTN_ACT_BRIGHTNESS: buttonCycleBrightness(); break;
     case BTN_ACT_REFRESH:    buttonRefresh();     break;
+    case BTN_ACT_TOGGLE_PUBLIC: buttonTogglePublicData(); break;
     default: break;                                 // BTN_ACT_NONE
   }
 }
@@ -399,14 +446,16 @@ static void buttonService() {
 // The round radar gadget carries a plain momentary switch on BTN_PIN, not a
 // capacitive pad. The button is sampled from the loop with the same 30 ms
 // cadence, debounced by BTN_CONFIRM agreeing samples, and a release waits
-// BTN_DOUBLE_MS for a second click before the short action runs.
+// BTN_DOUBLE_MS for a second (or third) click before the short action runs.
 static bool     g_btnStable = false;      // debounced state
 static uint8_t  g_btnAgree = 0;           // samples disagreeing with g_btnStable
 static uint8_t  g_btnLevel = 1;           // last raw level, for /api/status
 static bool     g_btnDown = false;
 static bool     g_btnLongFired = false;
 static bool     g_btnSecond = false;      // this press is the second of a double
+static bool     g_btnThird = false;       // this press is the third of a triple
 static bool     g_btnWaitSecond = false;  // released once, waiting for the second click
+static bool     g_btnWaitThird = false;   // released twice, waiting for the third click
 static uint32_t g_btnDownMs = 0;
 static uint32_t g_btnReleaseMs = 0;
 static uint32_t g_btnSampleMs = 0;
@@ -433,16 +482,27 @@ static void buttonService() {
           g_btnDown = true;
           g_btnDownMs = now;
           g_btnLongFired = false;
-          g_btnSecond = g_btnWaitSecond;   // arrived in the double-click window
+          g_btnThird = g_btnWaitThird;     // arrived in the triple window
+          g_btnSecond = !g_btnThird && g_btnWaitSecond;
           g_btnWaitSecond = false;
+          g_btnWaitThird = false;
         } else {
           g_btnDown = false;
           if (!g_btnLongFired) {
-            if (g_btnSecond) {
+            if (g_btnThird) {
+              g_btnThird = false;
+              buttonAction(g_settings.button.tripleAction);
+            } else if (g_btnSecond) {
               g_btnSecond = false;
-              buttonAction(g_settings.button.doubleAction);
-            } else if (g_settings.button.doubleAction != BTN_ACT_NONE) {
-              g_btnWaitSecond = true;      // decide short vs double in BTN_DOUBLE_MS
+              if (g_settings.button.tripleAction != BTN_ACT_NONE) {
+                g_btnWaitThird = true;     // decide double vs triple in BTN_DOUBLE_MS
+                g_btnReleaseMs = now;
+              } else {
+                buttonAction(g_settings.button.doubleAction);
+              }
+            } else if (g_settings.button.doubleAction != BTN_ACT_NONE ||
+                       g_settings.button.tripleAction != BTN_ACT_NONE) {
+              g_btnWaitSecond = true;      // decide short vs double/triple
               g_btnReleaseMs = now;
             } else {
               buttonAction(g_settings.button.shortAction);
@@ -458,12 +518,18 @@ static void buttonService() {
   if (g_btnDown && !g_btnLongFired && now - g_btnDownMs >= BTN_LONG_MS) {
     g_btnLongFired = true;              // long runs while held; release is silent
     g_btnSecond = false;
+    g_btnThird = false;
     buttonAction(g_settings.button.longAction);
   }
 
   if (g_btnWaitSecond && now - g_btnReleaseMs >= BTN_DOUBLE_MS) {
     g_btnWaitSecond = false;
     buttonAction(g_settings.button.shortAction);
+  }
+
+  if (g_btnWaitThird && now - g_btnReleaseMs >= BTN_DOUBLE_MS) {
+    g_btnWaitThird = false;
+    buttonAction(g_settings.button.doubleAction);   // no third click arrived
   }
 }
 #else

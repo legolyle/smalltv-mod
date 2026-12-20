@@ -195,6 +195,7 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
     <option value="10">Show radar</option>
     <option value="11">Cycle brightness</option>
     <option value="12">Refresh data now</option>
+    <option value="13">Toggle public ADS-B data</option>
    </select>
    <label>Double press <span class="muted">(digital button boards)</span></label>
    <select id="btnDouble">
@@ -211,6 +212,24 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
     <option value="10">Show radar</option>
     <option value="11">Cycle brightness</option>
     <option value="12">Refresh data now</option>
+    <option value="13">Toggle public ADS-B data</option>
+   </select>
+   <label>Triple press <span class="muted">(digital button boards)</span></label>
+   <select id="btnTriple">
+    <option value="0">Nothing</option>
+    <option value="1">Screen off (~1s)</option>
+    <option value="2">Home (first page)</option>
+    <option value="3">Next page (pause carousel)</option>
+    <option value="4">Show network / IP</option>
+    <option value="5">Wake screen</option>
+    <option value="6">Acknowledge notification</option>
+    <option value="7">Cycle radar range</option>
+    <option value="8">Radar / weather toggle</option>
+    <option value="9">Show weather</option>
+    <option value="10">Show radar</option>
+    <option value="11">Cycle brightness</option>
+    <option value="12">Refresh data now</option>
+    <option value="13">Toggle public ADS-B data</option>
    </select>
    <label>Long press</label>
    <select id="btnLong">
@@ -227,10 +246,11 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
     <option value="10">Show radar</option>
     <option value="11">Cycle brightness</option>
     <option value="12">Refresh data now</option>
+    <option value="13">Toggle public ADS-B data</option>
    </select>
    <label>Touch sensitivity: <span id="btnSensVal"></span>%</label>
    <input id="btnSens" type="range" min="50" max="99" oninput="btnSensVal.textContent=this.value">
-   <small class="hint">The capacitive touch boards read pressed when the touch value drops below this percent of the idle baseline; the round radar gadget's plain switch ignores it. Next page freezes the carousel on the current page; Home resumes it. The radar defaults: short cycles the range, double and long switch between radar and weather.</small>
+   <small class="hint">The capacitive touch boards read pressed when the touch value drops below this percent of the idle baseline; the round radar gadget's plain switch ignores it. Next page freezes the carousel on the current page; Home resumes it. The radar defaults: short cycles the range, double and long switch radar/weather, triple toggles the public ADS-B supplement.</small>
   </div>
   <div class="card"><h2>Clock &amp; night mode</h2>
    <label>Timezone</label>
@@ -362,9 +382,19 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
       <option value="15">15</option><option value="20">20</option><option value="25">25</option>
       <option value="50">50</option></select></div>
     <div><label>Units</label>
-     <select id="unitsMi"><option value="false">km</option><option value="true">mi</option></select></div>
+     <select id="unitsMi" onchange="radarUnitsChanged()"><option value="false">km</option><option value="true">mi</option></select></div>
     <div><label>Refresh (s)</label><input id="radarPollSec" type="number" min="3" max="3600"></div>
    </div>
+   <label id="radarMaxLabel">Max range (km)</label>
+   <input id="radarMaxRange" type="number" min="5" max="460" step="5" oninput="radarMaxChanged()">
+   <small class="hint">Caps the range list and the button's range cycle, up to 460 km / 286 mi (250 nm is 463 km; the public feed refuses more). Above 100 km is useful with the public supplement (the local receiver's horizon is usually nearer). The device shows the nearest configured aircraft cap and warns when it drops the rest.</small>
+   <label>Max aircraft kept</label>
+   <input id="radarMaxAircraft" type="number" min="8" max="128" step="8">
+   <small class="hint">Default 64. 128 is the tested ceiling on this ESP8266; 200 does not fit the heap safely. The firmware lowers this further if free heap is short.</small>
+   <label>Button range steps (km, comma-separated)</label>
+   <input id="radarRangeSteps" type="text" placeholder="5,10,25,50,100,250,460" oninput="radarStepsChanged()">
+   <small class="hint">The Range dropdown and the button cycle use these, capped by Max range. Any list up to 16 values, 5–460 km; 460 is always added as the top step (250 nm).</small>
+   <div id="radarWarn" class="hint" style="margin-top:6px"></div>
    <label>Data source</label>
    <select id="radarSource" onchange="radarSrcChanged()">
     <option value="adsblol">adsb.lol (direct, no server)</option>
@@ -375,6 +405,7 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
     <input id="radarWebhookUrl" type="url" placeholder="http://n8n.local:5678/webhook/radar"></div>
    <label style="margin-top:12px">Supplemental feed <span class="muted">(optional)</span></label>
    <input id="radarSupplementUrl" type="url" placeholder="http://192.168.1.10:8083/public-aircraft.json">
+   <div class="chk"><input id="radarSupplementEnabled" type="checkbox"><label>Public supplement enabled</label></div>
    <small class="hint">A second aircraft feed merged with the main one. Duplicate ICAO addresses are dropped and the primary feed wins, so a local receiver plus a public feed shows both nearby and distant traffic. This must be a plain-HTTP LAN relay: the public ADS-B feeds send 16 KB TLS records the ESP8266 cannot hold. The device appends <code>lat</code>, <code>lon</code> and <code>dist</code>. The relay in <code>tools/radar-merge</code> does this for adsb.lol/adsb.fi.</small>
    <small class="hint" id="radarSrcHint"></small>
   </div>
@@ -401,6 +432,8 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    <input id="radarMinAlt" type="number" min="0" max="60000" step="100">
    <small class="hint">Drops ground traffic (parked/taxiing) and low flights. Try <code>500</code> to hide anything on or near the ground.</small>
    <div class="chk" style="margin-top:12px"><input id="showLabels" type="checkbox"><label>Callsign &amp; altitude labels</label></div>
+   <label>Arrows/trails above (aircraft, 0 = never)</label>
+   <input id="radarDenseAfter" type="number" min="0" max="128" step="1">
    <div class="chk"><input id="showVectors" type="checkbox"><label>Speed / heading vectors</label></div>
    <div class="chk"><input id="showRimDots" type="checkbox"><label>Off-screen traffic dots on the rim</label></div>
    <div id="radarMapSlot"></div>
@@ -564,6 +597,44 @@ function autoToggled(){if(gc('autoBrightness'))sc('sunEnabled',false)}
 function radarLocChanged(){var d=gc('radarUseDevice'); $('radarLat').disabled=d; $('radarLon').disabled=d}
 function rainLocChanged(){var d=gc('rainUseDevice'); $('rainLat').disabled=d; $('rainLon').disabled=d}
 function weatherLocChanged(){var d=gc('weatherUseRadar'); $('weatherLat').disabled=d; $('weatherLon').disabled=d}
+// Range list follows the configured ceiling. A legacy range above the ceiling
+// is kept as an option so opening the page does not silently change it.
+var RADAR_RANGES=[5,10,15,20,25,50,75,100,150,200,250,300,400,460];
+var _radarMaxKm=100;
+function radarRangeList(max,keep){
+ var s=$('rangeKm'); if(!s)return;
+ max=parseInt(max)||100;
+ var mi=gv('unitsMi')==='true';
+ var vals=(gv('radarRangeSteps')||'').split(',').map(function(x){return parseInt(x)})
+  .filter(function(v){return v>0&&v<=max});
+ if(!vals.length)vals=RADAR_RANGES.filter(function(v){return v<=max});
+ vals.sort(function(a,b){return a-b});
+ var uniq=[]; vals.forEach(function(v){if(!uniq.length||uniq[uniq.length-1]!==v)uniq.push(v)});
+ vals=uniq;
+ if(!vals.length||vals[vals.length-1]<max)vals.push(max);
+ keep=parseInt(keep)||0; if(keep&&vals.indexOf(keep)<0)vals.push(keep);
+ vals.sort(function(a,b){return a-b});
+ s.innerHTML=vals.map(function(v){var d=mi?Math.round(v*0.621371):v;
+  return '<option value="'+v+'">'+d+(mi?' mi':' km')+'</option>'}).join('');
+}
+function radarStepsChanged(){radarRangeList(_radarMaxKm,$('rangeKm')?$('rangeKm').value:0)}
+function radarMaxChanged(){
+ var mi=gv('unitsMi')==='true';
+ var d=parseInt(gv('radarMaxRange'))||(mi?62:100);
+ var maxDisp=mi?286:460;
+ if(d>maxDisp){d=maxDisp;sv('radarMaxRange',d)}
+ if(d<1)d=1;
+ _radarMaxKm=Math.max(1,Math.min(460,Math.round(mi?d/0.621371:d)));
+ radarRangeList(_radarMaxKm,$('rangeKm')?$('rangeKm').value:0);
+}
+function radarUnitsChanged(){
+ if(!$('unitsMi'))return;
+ var mi=gv('unitsMi')==='true';
+ var lab=$('radarMaxLabel'); if(lab)lab.textContent='Max range ('+(mi?'mi':'km')+')';
+ var inp=$('radarMaxRange'); if(inp)inp.max=mi?286:460;
+ sv('radarMaxRange',Math.max(1,Math.min(mi?286:460,Math.round(mi?_radarMaxKm*0.621371:_radarMaxKm))));
+ radarRangeList(_radarMaxKm,$('rangeKm')?$('rangeKm').value:0);
+}
 // The line under the schedule, from the settings (c) and the status reply (s).
 // null: the schedule is off, leave the hint alone. s.bl is the backlight level
 // 0..255; it reads -1 until the first write after boot (and is missing on an
@@ -679,6 +750,7 @@ function loadConfig(){return j('/api/config').then(function(c){C=c;
   var b=c.button||{};
   sv('btnShort',b.shortAction!=null?b.shortAction:3);
   sv('btnDouble',b.doubleAction!=null?b.doubleAction:0);
+  sv('btnTriple',b.tripleAction!=null?b.tripleAction:0);
   sv('btnLong',b.longAction!=null?b.longAction:4);
   sv('btnSens',b.sensitivity!=null?b.sensitivity:85);
   $('btnSensVal')&&($('btnSensVal').textContent=(b.sensitivity!=null?b.sensitivity:85));
@@ -738,18 +810,20 @@ function loadConfig(){return j('/api/config').then(function(c){C=c;
  var r=c.radar||{};
  sv('radarLat',r.lat); sv('radarLon',r.lon);
  sc('radarUseDevice',r.useDevice!==false); radarLocChanged();
- // An imported config can carry any range from 1 to 500, and a value the list
- // does not offer would leave the select blank. Add it rather than lose it.
- var _rk=r.rangeKm||20, _rs=$('rangeKm');
- if(_rs&&!_rs.querySelector('option[value="'+_rk+'"]')){var _ro=document.createElement('option');
-  _ro.value=_rk;_ro.textContent=_rk;_rs.appendChild(_ro);}
- sv('rangeKm',_rk);
+ // An imported config can carry any range from 1 to 460. Build the list from
+ // the ceiling and keep a legacy range that is above it selectable.
  sv('unitsMi',r.unitsMi?'true':'false');
+ _radarMaxKm=r.maxRangeKm||100;
+ sv('radarRangeSteps',r.rangeSteps||'5,10,15,25,50,75,100,150,200,250,300,400,460');
+ radarUnitsChanged();
+ radarRangeList(_radarMaxKm,r.rangeKm||20);
+ sv('rangeKm',r.rangeKm||20);
  sv('radarPollSec',r.pollSec);
  sv('radarSource',r.source||'adsblol'); radarSrcChanged();
  sv('radarWebhookUrl',r.webhookUrl);
  sv('radarSupplementUrl',r.supplementUrl);
- sc('showLabels',r.showLabels); sc('showVectors',r.showVectors); sc('showRimDots',r.showRimDots); 
+ sc('radarSupplementEnabled',r.supplementEnabled!==false);
+ sc('showLabels',r.showLabels); sv('radarDenseAfter',r.denseAfter!=null?r.denseAfter:24); sv('radarMaxAircraft',r.maxAircraft||64); sc('showVectors',r.showVectors); sc('showRimDots',r.showRimDots);
  sv('radarUiScale',r.uiScale!=null?r.uiScale:1);
  sv('radarMinAlt',r.minAltFt!=null?r.minAltFt:0);
  sv('radarMarkerColor',r.markerColor||'#ff0000');
@@ -904,7 +978,8 @@ function collect(){
  // Physical button: only send when the board exposes one (card visible).
  if($('buttonCard') && $('buttonCard').style.display!=='none'){
   o.button={shortAction:parseInt(gv('btnShort')), doubleAction:parseInt(gv('btnDouble')),
-   longAction:parseInt(gv('btnLong')), sensitivity:parseInt(gv('btnSens'))||85};
+   tripleAction:parseInt(gv('btnTriple')), longAction:parseInt(gv('btnLong')),
+   sensitivity:parseInt(gv('btnSens'))||85};
  }
  // ticker slice (only if compiled in)
  if($('ticker')){
@@ -936,12 +1011,18 @@ function collect(){
   sunSet:numIn(gv('sunSet'),60,0,120),sunOverlap:numIn(gv('sunOverlap'),0,0,2)};}
  // radar slice
  if($('radar')){
+  var _mi=gv('unitsMi')==='true';
+  var _mxDisp=parseInt(gv('radarMaxRange'))||(_mi?62:100);
+  var _mx=Math.max(1,Math.min(460,Math.round(_mi?_mxDisp/0.621371:_mxDisp)));
+  var _rg=parseInt(gv('rangeKm'))||20;
+  if(_rg>_mx)_rg=_mx;
   var r={useDevice:gc('radarUseDevice'), lat:parseFloat(gv('radarLat'))||0, lon:parseFloat(gv('radarLon'))||0,
-   rangeKm:parseInt(gv('rangeKm'))||20, unitsMi:gv('unitsMi')==='true',
+   rangeKm:_rg, maxRangeKm:_mx, rangeSteps:gv('radarRangeSteps'), unitsMi:_mi,
    pollSec:parseInt(gv('radarPollSec'))||0, source:gv('radarSource'),
    webhookUrl:gv('radarWebhookUrl'),
    supplementUrl:gv('radarSupplementUrl'),
-   showLabels:gc('showLabels'), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
+   supplementEnabled:gc('radarSupplementEnabled'),
+   showLabels:gc('showLabels'), denseAfter:numIn(gv('radarDenseAfter'),24,0,128), maxAircraft:numIn(gv('radarMaxAircraft'),64,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
    uiScale:parseInt(gv('radarUiScale'))||0, minAltFt:parseInt(gv('radarMinAlt'))||0,
    markerColor:gv('radarMarkerColor')||'#ff0000',
    lineColor:gv('radarLineColor')||'#424142',
@@ -1100,6 +1181,10 @@ function showStatus(s){
  var wgs=$('wgStatus'); if(wgs)wgs.textContent=wgLine(s.wg);
  var wb=$('wxBox'); if(wb){wb.textContent=s.weather?wxLine(s.weather):'-';
   wb.style.color=s.weather&&s.weather.error?'var(--red)':(s.weather?'var(--acc)':'var(--mut)');}
+ var rw=$('radarWarn');
+ if(rw){var rr=s.radar||{}, cap=rr.maxAircraft||(C.radar&&C.radar.maxAircraft)||64;
+  if(rr.truncated)rw.innerHTML='<b style="color:var(--red)">Showing only the nearest '+(rr.count||cap)+' aircraft.</b> More traffic is in range; the ESP8266 keeps '+cap+'. Lower Max range, or accept nearest-only.';
+  else rw.textContent='';}
  var tb=$('tickBox');
  if(tb){var h='';(s.tickers||[]).forEach(function(t){
   var c=t.error?'var(--red)':(t.valid?'var(--acc)':'var(--mut)');
@@ -1143,9 +1228,10 @@ function radarLine(r){
  if(r.okAgo!=null)t+=', last ok '+r.okAgo+'s ago';
  else if(r.stage!=='idle')t+=', never succeeded';
  if(r.supplement){var p=r.supplement;
-  t+='; public '+(p.error?'error':p.stage||'idle');
+  t+='; public '+(p.enabled===false?'off':(p.error?'error':p.stage||'idle'));
   if(p.added)t+=' +'+p.added;
   if(p.http&&p.error)t+=' (HTTP '+p.http+')';}
+ if(r.truncated)t+='; nearest '+(r.maxAircraft||(C.radar&&C.radar.maxAircraft)||64)+' only';
  return t;
 }
 // The weather screen's last fetch. The device sends metric values; the page

@@ -40,5 +40,8 @@ Leave it empty to use only the primary feed. The device appends `lat`, `lon`
 and `dist`. Duplicate ICAO addresses are dropped and the primary (local) feed
 wins, so aircraft heard by the receiver keep the receiver's position.
 
-The relay caches for 10 seconds. If the upstream fails it serves the last good
-answer with `X-Supplement-Stale: 1`, or HTTP 502 when there is none.
+The relay caches for 10 seconds and relays only the nearest 160 aircraft (the
+device keeps the nearest `radar.maxAircraft`, default 64, ceiling 128, of the
+merged list). If the upstream fails it
+serves the last good answer with `X-Supplement-Stale: 1`, or HTTP 502 when there
+is none. `dist` is capped at 250 nm / 460 km.

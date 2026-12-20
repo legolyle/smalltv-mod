@@ -67,6 +67,7 @@ struct StatusTicker {
 };
 struct StatusRadar {
   uint8_t count = 0;
+  uint8_t maxAircraft = 0;      // effective cap; left out when 0 (test/default)
   bool error = false;
   const char* stage = "";
   uint16_t seenAc = 0;
@@ -76,8 +77,10 @@ struct StatusRadar {
   bool hasTried = false, hasOk = false;
   uint32_t triedAgo = 0, okAgo = 0;
   const char* url = "";         // left out when empty
+  bool truncated = false;       // nearest-max list dropped more distant traffic
   // Optional public supplement (radar.supplementUrl): left out when not set.
   const char* suppUrl = "";
+  bool suppEnabled = true;
   bool suppError = false;
   const char* suppStage = "";
   int suppHttp = 0;
@@ -341,6 +344,7 @@ template <class Out, class Row> void writeStatusTickers(Out& out, size_t count, 
 template <class Out> void writeStatusRadar(Out& out, const StatusRadar& r) {
   using statusout::member;
   member(out, PSTR(",\"radar\":{\"count\":"), r.count);
+  if (r.maxAircraft) member(out, PSTR(",\"maxAircraft\":"), r.maxAircraft);
   member(out, PSTR(",\"error\":"), r.error);
   member(out, PSTR(",\"stage\":"), r.stage);
   member(out, PSTR(",\"seenAc\":"), r.seenAc);
@@ -350,8 +354,10 @@ template <class Out> void writeStatusRadar(Out& out, const StatusRadar& r) {
   if (r.hasTried) member(out, PSTR(",\"triedAgo\":"), r.triedAgo);
   if (r.hasOk) member(out, PSTR(",\"okAgo\":"), r.okAgo);
   if (r.url[0]) member(out, PSTR(",\"url\":"), r.url);
+  if (r.truncated) member(out, PSTR(",\"truncated\":"), r.truncated);
   if (r.suppUrl[0]) {
     member(out, PSTR(",\"supplement\":{\"url\":"), r.suppUrl);
+    member(out, PSTR(",\"enabled\":"), r.suppEnabled);
     member(out, PSTR(",\"error\":"), r.suppError);
     member(out, PSTR(",\"stage\":"), r.suppStage);
     if (r.suppHttp) member(out, PSTR(",\"http\":"), r.suppHttp);
