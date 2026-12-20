@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Tiny local weather feed for the Radar 1.28 firmware.
+
+Listens on :8082 and serves Open-Meteo current + daily weather as compact JSON
+for /radar-weather.json?lat=..&lon=..  (cached per location for 5 minutes).
+The ESP8266 fetches this over plain HTTP, avoiding BearSSL heap pressure.
+"""
+import json, os, threading, time, urllib.parse, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+DEFAULT_LAT = 30.5038
+DEFAULT_LON = -81.5640
+try:
+    with open("/etc/default/adsb-local") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("ADSB_LAT="):
+                DEFAULT_LAT = float(line.split("=", 1)[1].strip().strip('"'))
+            elif line.startswith("ADSB_LON="):
+                DEFAULT_LON = float(line.split("=", 1)[1].strip().strip('"'))
+except Exception:
+    pass
+
+CACHE_TTL = 300.0
+CACHE = {}
+LOCK = threading.Lock()
+PORT = 8082
+
+def fetch(lat, lon):
+    params = {
+        "latitude": f"{lat:.4f}",
+        "longitude": f"{lon:.4f}",
+        "current": "temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,is_day",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min",
+        "timezone": "auto",
+        "forecast_days": "2",
+    }
+    url = "https://api.open-meteo.com/v1/forecast?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent": "radar128-weather-feed/1.0"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        raw = json.load(r)
+    cur = raw.get("current") or {}
+    daily = raw.get("daily") or {}
+    def at(key, i):
+        v = daily.get(key) or []
+        return v[i] if isinstance(v, list) and len(v) > i else None
+    doc = {
+        "ok": True,
+        "updated": int(time.time()),
+        "lat": lat,
+        "lon": lon,
+        "temp": cur.get("temperature_2m"),
+        "feels": cur.get("apparent_temperature"),
+        "humidity": cur.get("relative_humidity_2m"),
+        "wind": cur.get("wind_speed_10m"),
+        "code": cur.get("weather_code"),
+        "is_day": cur.get("is_day", 1),
+        "high": at("temperature_2m_max", 0),
+        "low": at("temperature_2m_min", 0),
+        "tomorrow_high": at("temperature_2m_max", 1),
+        "tomorrow_low": at("temperature_2m_min", 1),
+        "tomorrow_code": at("weather_code", 1),
+    }
+    if doc["temp"] is None:
+        raise ValueError("Open-Meteo reply has no current temperature")
+    return doc
+
+def get_weather(lat, lon):
+    key = (round(lat, 2), round(lon, 2))
+    now = time.time()
+    with LOCK:
+        ent = CACHE.get(key)
+        if ent and now - ent[0] < CACHE_TTL:
+            return 200, ent[1]
+        try:
+            body = json.dumps(fetch(lat, lon), separators=(",", ":")).encode()
+            CACHE[key] = (now, body)
+            return 200, body
+        except Exception as e:
+            if ent:
+                return 200, ent[1]       # stale cache is better than no weather
+            body = json.dumps({"ok": False, "error": str(e)}).encode()
+            return 502, body
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, fmt, *args):
+        pass
+    def _reply(self, code, body, head=False):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if not head:
+            self.wfile.write(body)
+        self.close_connection = True
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path)
+        if p.path not in ("/radar-weather.json", "/weather.json", "/weather"):
+            self._reply(404, b'{"ok":false,"error":"not found"}')
+            return
+        q = urllib.parse.parse_qs(p.query)
+        try:
+            lat = float(q.get("lat", [DEFAULT_LAT])[0])
+            lon = float(q.get("lon", [DEFAULT_LON])[0])
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError
+        except Exception:
+            self._reply(400, b'{"ok":false,"error":"bad lat/lon"}')
+            return
+        code, body = get_weather(lat, lon)
+        self._reply(code, body)
+    def do_HEAD(self):
+        p = urllib.parse.urlparse(self.path)
+        if p.path not in ("/radar-weather.json", "/weather.json", "/weather"):
+            self._reply(404, b'{"ok":false}', head=True)
+            return
+        self._reply(200, b"", head=True)
+
+if __name__ == "__main__":
+    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    srv.serve_forever()

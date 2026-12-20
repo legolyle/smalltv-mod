@@ -1,0 +1,7 @@
+#!/bin/bash
+pkill -f '^/usr/bin/dump1090-mutability' 2>/dev/null || true
+pkill -x lighttpd 2>/dev/null || true
+pkill -f '^python3 /usr/local/bin/adsb-radar-feed' 2>/dev/null || true
+pkill -f '^python3 /usr/local/bin/adsb-weather-feed' 2>/dev/null || true
+pkill -f '^python3 /usr/local/bin/adsb-public-feed' 2>/dev/null || true
+exit 0

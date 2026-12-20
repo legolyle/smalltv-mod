@@ -51,6 +51,29 @@ class Arduino_ST7789_SmallTV : public Arduino_ST7789 {
   }
 };
 
+// GC9A01 round 1.28" panel variant. Arduino_GC9A01 already sets SPI mode 0
+// (unlike the SmallTV ST7789, which needs mode 3). Its stock setRotation hardcodes
+// MADCTL 0x08 (BGR set) on every rotation, so override it to track g_bgr like
+// the ST7789 subclass above; the MX/MY/MV values are the GC9A01 class's own.
+class Arduino_GC9A01_SmallTV : public Arduino_GC9A01 {
+ public:
+  using Arduino_GC9A01::Arduino_GC9A01;
+  void setRotation(uint8_t r) override {
+    Arduino_TFT::setRotation(r);
+    uint8_t madctl;
+    switch (_rotation) {
+      case 1:  madctl = 0x60; break;        // MX | MV
+      case 2:  madctl = 0xC0; break;        // MX | MY
+      case 3:  madctl = 0xA0; break;        // MY | MV
+      default: madctl = 0x00; break;        // case 0
+    }
+    if (g_bgr) madctl |= 0x08;              // BGR
+    _bus->beginWrite();
+    _bus->writeC8D8(GC9A01_MADCTL, madctl);
+    _bus->endWrite();
+  }
+};
+
 // ---- colour correction ----------------------------------------------------
 // Per-channel gain in percent, 100 = untouched. Kept as plain bytes so the
 // all-default case is a single comparison on the hot drawing path.
@@ -150,6 +173,13 @@ void gfxBegin(const Settings& s) {
 #else
   bus = new Arduino_HWSPI(TFT_DC, TFT_CS);   // ESP8266 HW-SPI (fixed SCLK/MOSI)
 #endif
+#if defined(TFT_PANEL_GC9A01)
+  // GC9A01 1.28" round 240x240 panel. Arduino_GC9A01 sets SPI mode 0 itself;
+  // IPS=true maps display.invert=false to INVON (the GC9A01's normal state).
+  gfx = new Arduino_GC9A01_SmallTV(bus, TFT_RST, 0 /*rotation*/, true /*IPS*/,
+                                   TFT_WIDTH, TFT_HEIGHT,
+                                   0, 0, 0, 0);
+#else
   // IPS=true so the panel colors are not inverted. The ST7789(V) has 240x320
   // RAM against 240x240 glass, so the rotation 2/3 row offset (TFT_ROW_OFFSET2,
   // 80) matters: without it a 180°-rotated image slides into the dead band.
@@ -158,6 +188,7 @@ void gfxBegin(const Settings& s) {
                                    TFT_WIDTH, TFT_HEIGHT,
                                    TFT_COL_OFFSET1, TFT_ROW_OFFSET1,
                                    TFT_COL_OFFSET2, TFT_ROW_OFFSET2);
+#endif
   gfx->begin();
   // Colour order/inversion/gain before the first pixel, so the panel comes up
   // already corrected instead of flashing an uncorrected boot screen. This also

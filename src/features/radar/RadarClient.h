@@ -30,14 +30,27 @@ enum RadarStage : uint8_t {
   RADAR_OK,            // aircraft retained; range/rim settings govern rendering
   RADAR_ENCODING_ERROR,// HTTPClient rejected an unsupported transfer encoding
   RADAR_TIMEOUT,       // overall HTTP header/body budget exhausted
+  RADAR_SUPPLEMENT_ONLY, // the local feed failed; the public supplement answered
 };
 
 RadarStage  radarStage();                // outcome of the most recent poll
 const char* radarStageName();            // that outcome as a short string
+const char* radarSupplementStageName();  // the supplement's outcome
 int         radarLastHttp();             // last GET result: >0 HTTP, <0 client error, 0 none
 uint16_t    radarTlsRx();                // chosen ESP8266 TLS buffer; 0 before probe/on ESP32
 uint16_t    radarSeenAc();               // accepted array count, capped at 65535; reset on fetch
 uint32_t    radarLastTryMs();            // millis() of the last attempt
 const String& radarLastUrl();            // URL of the last attempt (which feed, what range)
+
+// Optional second feed (radar.supplementUrl): a LAN relay for a public ADS-B
+// feed. The local/primary feed wins on a duplicate ICAO address.
+bool          radarSupplementError();
+RadarStage    radarSupplementStage();
+int           radarSupplementHttp();
+uint16_t      radarSupplementSeen();     // entries in the supplement answer
+uint16_t      radarSupplementAdded();    // new aircraft it contributed
+uint32_t      radarSupplementLastTryMs();
+uint32_t      radarSupplementLastOkMs();
+const String& radarSupplementLastUrl();
 
 const char* radarParseError();           // JSON error, empty when no parse failed

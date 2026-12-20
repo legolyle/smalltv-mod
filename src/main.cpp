@@ -40,6 +40,11 @@
 #endif
 #if WITH_RADAR
 #include "RadarMode.h"
+#include "RadarClient.h"
+#endif
+#if WITH_WEATHER
+#include "WeatherMode.h"
+#include "WeatherClient.h"
 #endif
 #if WITH_RAIN
 #include "RainMode.h"
@@ -62,6 +67,9 @@ static DisplayMode* kModes[] = {
 #endif
 #if WITH_RADAR
   &g_radarMode,
+#endif
+#if WITH_WEATHER
+  &g_weatherMode,
 #endif
 #if WITH_RAIN
   &g_rainMode,
@@ -87,6 +95,9 @@ static bool carouselHas(const Settings& s, const DisplayMode* m) {
     case MODE_STOCKS: return s.carouselTicker;
     case MODE_USAGE:  return s.carouselUsage;
     case MODE_RADAR:  return s.carouselRadar;
+#if WITH_WEATHER
+    case MODE_WEATHER: return s.carouselWeather;
+#endif
 #if WITH_RAIN
     case MODE_RAIN:   return s.carouselRain;
 #endif
@@ -263,6 +274,72 @@ static void buttonNext() {
   carouselNext(g_settings);            // advance + wake the incoming mode
 }
 
+// Switch the showed mode from the button and persist it, as the vendor does
+// with its long press: the choice survives a reboot. The incoming mode wakes
+// from its cached data (no refetch beyond its own due timer).
+static void buttonSwitchMode(uint8_t mode) {
+  if (!appModeCompiled(mode)) return;
+  g_settings.mode = mode;
+  saveSettings(g_settings);            // rare (a button press), small document
+  g_btnInfoUntil = 0;
+  DisplayMode* m = activeMode(g_settings);
+  if (m) m->wake(g_settings);
+}
+
+static void buttonToggleWeather() {
+#if WITH_WEATHER
+  buttonSwitchMode(g_settings.mode == MODE_WEATHER ? MODE_RADAR : MODE_WEATHER);
+#endif
+}
+
+static void buttonShowWeather() {
+#if WITH_WEATHER
+  buttonSwitchMode(MODE_WEATHER);
+#endif
+}
+
+static void buttonShowRadar() {
+  buttonSwitchMode(MODE_RADAR);
+}
+
+// Vendor single-click behaviour: step the radar through its usual ranges.
+static void buttonCycleRange() {
+  static const uint16_t kRanges[] = {5, 10, 15, 25, 50, 75, 100};
+  const uint8_t n = sizeof(kRanges) / sizeof(kRanges[0]);
+  uint8_t idx = 0;
+  while (idx < n && kRanges[idx] < g_settings.radar.rangeKm) idx++;
+  g_settings.radar.rangeKm = kRanges[idx >= n ? 0 : (idx + 1) % n];
+  saveSettings(g_settings);
+#if WITH_RADAR
+  radarForceRefresh();
+  if (g_settings.mode == MODE_RADAR) g_radarMode.wake(g_settings);
+#endif
+}
+
+// Step the manual level: 25 -> 50 -> 75 -> 100 -> 25.
+static void buttonCycleBrightness() {
+  static const uint8_t kLevels[] = {25, 50, 75, 100};
+  uint8_t next = 25;
+  for (uint8_t i = 0; i < 4; i++)
+    if (kLevels[i] > g_settings.brightness) { next = kLevels[i]; break; }
+  if (g_settings.brightness >= 100) next = 25;
+  g_settings.brightness = next;
+  saveSettings(g_settings);
+  g_lastBr = -1;                       // force the next tick to apply it now
+  appApplyBrightness();
+}
+
+static void buttonRefresh() {
+#if WITH_RADAR
+  radarForceRefresh();
+#endif
+#if WITH_WEATHER
+  weatherForceRefresh();
+#endif
+  DisplayMode* m = activeMode(g_settings);
+  if (m) m->wake(g_settings);
+}
+
 static void buttonAction(uint8_t act) {
   switch (act) {
     case BTN_ACT_SCREEN_OFF: buttonBlinkOff();    break;
@@ -271,6 +348,12 @@ static void buttonAction(uint8_t act) {
     case BTN_ACT_NETINFO:    buttonShowNetInfo(); break;
     case BTN_ACT_WAKE:       buttonWake();        break;
     case BTN_ACT_ACK:        buttonAckNotify();   break;
+    case BTN_ACT_RANGE:      buttonCycleRange();  break;
+    case BTN_ACT_TOGGLE_WX:  buttonToggleWeather(); break;
+    case BTN_ACT_WEATHER:    buttonShowWeather(); break;
+    case BTN_ACT_RADAR:      buttonShowRadar();   break;
+    case BTN_ACT_BRIGHTNESS: buttonCycleBrightness(); break;
+    case BTN_ACT_REFRESH:    buttonRefresh();     break;
     default: break;                                 // BTN_ACT_NONE
   }
 }
@@ -280,11 +363,10 @@ static void buttonAction(uint8_t act) {
 // the network (a rain radar refresh, #167) swallowed any tap made meanwhile.
 // The task only reads the pad and debounces (ButtonDebounce.h); each press
 // it completes is queued, and the loop runs its action on its next pass.
-#ifndef ARDUINO_ARCH_ESP32
-#error "The touch button's sampling task needs an ESP32 (FreeRTOS, touchRead)"
-#endif
+#if defined(ARDUINO_ARCH_ESP32)
 static QueueHandle_t    g_btnQueue = nullptr;
 static volatile uint8_t g_btnSens  = DEFAULT_BTN_SENS;   // the setting, for the task
+static uint32_t         g_btnPressCount = 0;
 
 static void buttonTask(void*) {
   smalltv::ButtonDebounce db(BTN_CONFIRM, BTN_LONG_MS);
@@ -307,10 +389,109 @@ static void buttonService() {
     if (!started) return;   // tried again on the next pass
   }
   uint8_t press;
-  while (xQueueReceive(g_btnQueue, &press, 0) == pdTRUE)
+  while (xQueueReceive(g_btnQueue, &press, 0) == pdTRUE) {
+    g_btnPressCount++;
     buttonAction(press == smalltv::BUTTON_LONG ? g_settings.button.longAction
                                                : g_settings.button.shortAction);
+  }
 }
+#elif defined(ARDUINO_ARCH_ESP8266)
+// The round radar gadget carries a plain momentary switch on BTN_PIN, not a
+// capacitive pad. The button is sampled from the loop with the same 30 ms
+// cadence, debounced by BTN_CONFIRM agreeing samples, and a release waits
+// BTN_DOUBLE_MS for a second click before the short action runs.
+static bool     g_btnStable = false;      // debounced state
+static uint8_t  g_btnAgree = 0;           // samples disagreeing with g_btnStable
+static uint8_t  g_btnLevel = 1;           // last raw level, for /api/status
+static bool     g_btnDown = false;
+static bool     g_btnLongFired = false;
+static bool     g_btnSecond = false;      // this press is the second of a double
+static bool     g_btnWaitSecond = false;  // released once, waiting for the second click
+static uint32_t g_btnDownMs = 0;
+static uint32_t g_btnReleaseMs = 0;
+static uint32_t g_btnSampleMs = 0;
+static uint32_t g_btnPressCount = 0;
+
+static void buttonService() {
+  const uint32_t now = millis();
+
+  if ((int32_t)(now - g_btnSampleMs) >= BTN_SAMPLE_MS) {
+    g_btnSampleMs = now;
+    const uint8_t raw = digitalRead(BTN_PIN);
+    g_btnLevel = raw;
+#ifdef BTN_ACTIVE_LOW
+    const bool pressedRaw = (raw == LOW);
+#else
+    const bool pressedRaw = (raw == HIGH);
+#endif
+    if (pressedRaw != g_btnStable) {
+      if (++g_btnAgree >= BTN_CONFIRM) {
+        g_btnAgree = 0;
+        g_btnStable = pressedRaw;
+        if (pressedRaw) {
+          g_btnPressCount++;
+          g_btnDown = true;
+          g_btnDownMs = now;
+          g_btnLongFired = false;
+          g_btnSecond = g_btnWaitSecond;   // arrived in the double-click window
+          g_btnWaitSecond = false;
+        } else {
+          g_btnDown = false;
+          if (!g_btnLongFired) {
+            if (g_btnSecond) {
+              g_btnSecond = false;
+              buttonAction(g_settings.button.doubleAction);
+            } else if (g_settings.button.doubleAction != BTN_ACT_NONE) {
+              g_btnWaitSecond = true;      // decide short vs double in BTN_DOUBLE_MS
+              g_btnReleaseMs = now;
+            } else {
+              buttonAction(g_settings.button.shortAction);
+            }
+          }
+        }
+      }
+    } else {
+      g_btnAgree = 0;
+    }
+  }
+
+  if (g_btnDown && !g_btnLongFired && now - g_btnDownMs >= BTN_LONG_MS) {
+    g_btnLongFired = true;              // long runs while held; release is silent
+    g_btnSecond = false;
+    buttonAction(g_settings.button.longAction);
+  }
+
+  if (g_btnWaitSecond && now - g_btnReleaseMs >= BTN_DOUBLE_MS) {
+    g_btnWaitSecond = false;
+    buttonAction(g_settings.button.shortAction);
+  }
+}
+#else
+#error "BTN_PIN needs an ESP32 touch pad or an ESP8266 digital button"
+#endif
+
+bool appButtonDigital() {
+#ifdef BTN_DIGITAL
+  return true;
+#else
+  return false;
+#endif
+}
+uint8_t appButtonLevel() {
+#ifdef BTN_DIGITAL
+  return g_btnLevel;
+#else
+  return 0;
+#endif
+}
+bool appButtonPressed() {
+#ifdef BTN_DIGITAL
+  return g_btnDown;
+#else
+  return false;
+#endif
+}
+uint32_t appButtonPresses() { return g_btnPressCount; }
 #endif
 
 // Exposed to the web portal (/api/status) so the last reset reason is visible.
@@ -407,6 +588,19 @@ void setup() {
   settingsBegin();
   loadSettings(g_settings);
 
+#ifdef BTN_PIN
+#ifdef BTN_DIGITAL
+  // GPIO16 has no internal pull-up; the board carries one for this switch.
+  // Plain INPUT leaves that external pull-up alone (INPUT_PULLUP on 16 would
+  // enable the pin's pull-down and fight it).
+#if BTN_PIN == 16
+  pinMode(BTN_PIN, INPUT);
+#else
+  pinMode(BTN_PIN, INPUT_PULLUP);
+#endif
+#endif
+#endif
+
 #if WITH_HA
   // Home Assistant's memory (the screen store and the MQTT client) is taken
   // here, before the display, the Wi-Fi and the web server fragment the heap,
@@ -481,6 +675,7 @@ void loop() {
 
 #ifdef BTN_PIN
   buttonService();
+
   // The network-info screen (a long-press action) holds for BTN_INFO_MS, then
   // the current mode repaints over it. Handled here so it works in AP mode too.
   if (g_btnInfoUntil && millis() >= g_btnInfoUntil) {

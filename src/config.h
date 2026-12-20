@@ -70,7 +70,11 @@
 #elif defined(SMALLTV_ESP32)
   #include "board_esp32.h"
 #else
-  #include "board_esp8266.h"
+  #if defined(SMALLTV_PANEL_GC9A01)
+    #include "board_esp8266_radar128.h"
+  #else
+    #include "board_esp8266.h"
+  #endif
 #endif
 
 #define TFT_WIDTH  240
@@ -149,6 +153,7 @@
 #define MODE_THEME     6             // declarative installed clock faces
 #define MODE_HA        5             // Home Assistant screens pushed over MQTT
 #define MODE_RAIN      7             // live rain radar (RainViewer)
+#define MODE_WEATHER   8             // current conditions from a local weather feed
 #define DEFAULT_MODE MODE_STOCKS
 #define DEFAULT_CAROUSEL_SEC 30      // per-mode dwell in carousel
 
@@ -164,24 +169,56 @@
 #define BTN_ACT_NETINFO    4   // show the network / IP screen briefly
 #define BTN_ACT_WAKE       5   // wake the screen to normal brightness briefly (e.g. from night mode)
 #define BTN_ACT_ACK        6   // acknowledge the active notification (expire it now)
-#define BTN_ACT_MAX        BTN_ACT_ACK
+#define BTN_ACT_RANGE      7   // radar: cycle 5/10/15/25/50/75/100 km
+#define BTN_ACT_TOGGLE_WX  8   // radar <-> weather screen
+#define BTN_ACT_WEATHER    9   // show the weather screen
+#define BTN_ACT_RADAR     10   // show the plane radar
+#define BTN_ACT_BRIGHTNESS 11  // cycle brightness 25/50/75/100 %
+#define BTN_ACT_REFRESH   12   // refresh the active feeds now
+#define BTN_ACT_MAX        BTN_ACT_REFRESH
 
 #define BTN_LONG_MS       1000 // held this long: a long press, run then, while still held
 #define BTN_INFO_MS       4000 // how long the network-info screen stays up
 #define BTN_WAKE_MS       5000 // how long a wake press keeps the screen lit
 #define BTN_CONFIRM          3 // consecutive agreeing samples required to flip state
 #define BTN_SAMPLE_MS       30 // the button task reads the pad this often (one read: see ButtonDebounce.h)
+#define BTN_DOUBLE_MS      350 // after a short release, wait this long for a second click
 #define BTN_QUEUE_LEN        4 // presses waiting for the loop to run their actions
 #define BTN_TASK_STACK    2048 // bytes
 #define BTN_TASK_PRIO        2 // above the Arduino loop task (1)
 
+// Board headers may set BTN_DEFAULT_SHORT/DOUBLE/LONG (numeric BTN_ACT_*
+// values; the constants above are not defined yet when the board header is
+// included) and BTN_DEFAULT_SENS. #ifndef so every other board keeps the
+// touch-button defaults.
+#ifndef DEFAULT_BTN_SENS
 #ifdef BTN_TOUCH_RATIO
 #define DEFAULT_BTN_SENS   BTN_TOUCH_RATIO  // press when touchRead < baseline * sens/100
 #else
 #define DEFAULT_BTN_SENS   85
 #endif
+#endif
+#ifndef DEFAULT_BTN_SHORT
+#ifdef BTN_DEFAULT_SHORT
+#define DEFAULT_BTN_SHORT  BTN_DEFAULT_SHORT
+#else
 #define DEFAULT_BTN_SHORT  BTN_ACT_NEXT
+#endif
+#endif
+#ifndef DEFAULT_BTN_LONG
+#ifdef BTN_DEFAULT_LONG
+#define DEFAULT_BTN_LONG   BTN_DEFAULT_LONG
+#else
 #define DEFAULT_BTN_LONG   BTN_ACT_NETINFO
+#endif
+#endif
+#ifndef DEFAULT_BTN_DOUBLE
+#ifdef BTN_DEFAULT_DOUBLE
+#define DEFAULT_BTN_DOUBLE BTN_DEFAULT_DOUBLE
+#else
+#define DEFAULT_BTN_DOUBLE BTN_ACT_NONE
+#endif
+#endif
 
 // Full-screen attention overlay (POST /api/notify), in seconds.
 #define NOTIFY_TTL_DEFAULT_SEC  20
@@ -281,6 +318,11 @@
 #endif
 #ifndef WITH_RAIN
 #define WITH_RAIN 1
+#endif
+// Weather screen: opt in, because its default feed is a local proxy URL this
+// fork sets up. The radar128 image turns it on (platformio.ini).
+#ifndef WITH_WEATHER
+#define WITH_WEATHER 0
 #endif
 
 // Claude usage mode: once data stops arriving for this long (PC asleep, daemon
@@ -491,6 +533,20 @@
 #define DEFAULT_RAIN_RANGE_KM  50
 #define DEFAULT_RAIN_POLL_SEC  900
 #define DEFAULT_RAIN_ANIM_SEC  8
+
+// ---------------------------------------------------------------------------
+// Weather screen (MODE_WEATHER)
+// Current conditions from a small HTTP feed. This fork's default is the local
+// cached Open-Meteo proxy that runs beside the ADS-B receiver
+// (radar-tools/adsb-weather-feed, port 8082); any URL returning the normalized
+// shape or an Open-Meteo "current"+"daily" answer works. Plain HTTP on the LAN
+// keeps the ESP8266 out of the BearSSL heap peak.
+// ---------------------------------------------------------------------------
+#define DEFAULT_WEATHER_URL      ""       // set in the Weather tab, e.g. http://192.168.1.10:8082/radar-weather.json
+#define DEFAULT_WEATHER_POLL_SEC 300     // seconds; the relay caches for 5 min too
+#define WEATHER_MAX_BODY        4096     // refuse a larger reply
+#define WEATHER_STALE_MS        900000UL // no good answer this long -> stale marker
+#define WEATHER_USER_AGENT      "Mozilla/5.0 (SmallTV)"
 
 // ---------------------------------------------------------------------------
 // Defaults (used on first boot / factory reset)

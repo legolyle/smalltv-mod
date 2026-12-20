@@ -22,6 +22,9 @@
 #if WITH_RADAR
 #include "RadarClient.h"
 #endif
+#if WITH_WEATHER
+#include "WeatherClient.h"
+#endif
 #if WITH_RAIN
 #include "RainClient.h"
 #include "RainMode.h"
@@ -51,6 +54,12 @@ extern void appRelease();
 extern const char* appResetReason();   // last reset reason (diagnostics)
 extern void appApplyBrightness();   // main.cpp: re-resolve effective brightness now
 extern int  appBacklightSteps();    // main.cpp: backlight level now, 0..255
+#ifdef BTN_PIN
+extern bool     appButtonDigital(); // main.cpp: plain switch (true) or touch pad
+extern uint8_t  appButtonLevel();   // raw pin level (digital) / 0
+extern bool     appButtonPressed(); // debounced pressed state (digital) / false
+extern uint32_t appButtonPresses(); // presses since boot
+#endif
 
 // The web server, with one more question answered: is the request in hand
 // HTTP/1.0? Neither core has a public way to ask (the version is a protected
@@ -303,6 +312,7 @@ static void handleGetConfig() {
   feat["usage"]  = (bool)WITH_USAGE;
   feat["radar"]  = (bool)WITH_RADAR;
   feat["rain"]   = (bool)WITH_RAIN;
+  feat["weather"] = (bool)WITH_WEATHER;
   feat["ha"]     = (bool)WITH_HA;
   feat["theme"]  = (bool)WITH_THEME;
   // WireGuard is a per-chip decision rather than a per-feature one: it is
@@ -502,7 +512,50 @@ static void handleStatus() {
   if (radarLastTryMs()) { r.hasTried = true; r.triedAgo = (millis() - radarLastTryMs()) / 1000; }
   if (radarLastOkMs())  { r.hasOk = true;    r.okAgo    = (millis() - radarLastOkMs()) / 1000; }
   r.url = radarLastUrl().c_str();
+  if (S->radar.supplementUrl.length() >= 8) {
+    r.suppUrl = radarSupplementLastUrl().c_str();
+    r.suppError = radarSupplementError();
+    r.suppStage = radarSupplementStageName();
+    r.suppHttp = radarSupplementHttp();
+    r.suppSeen = radarSupplementSeen();
+    r.suppAdded = radarSupplementAdded();
+    if (radarSupplementLastTryMs()) { r.suppHasTried = true; r.suppTriedAgo = (millis() - radarSupplementLastTryMs()) / 1000; }
+    if (radarSupplementLastOkMs())  { r.suppHasOk = true;    r.suppOkAgo    = (millis() - radarSupplementLastOkMs()) / 1000; }
+    if (!r.suppUrl[0]) r.suppUrl = S->radar.supplementUrl.c_str();   // not polled yet
+  }
   smalltv::writeStatusRadar(out, r);
+#endif
+#ifdef BTN_PIN
+  smalltv::StatusButton b;
+  b.digital = appButtonDigital();
+  b.pin = BTN_PIN;
+  b.level = appButtonLevel();
+  b.pressed = appButtonPressed();
+  b.presses = appButtonPresses();
+  smalltv::writeStatusButton(out, b);
+#endif
+#if WITH_WEATHER
+  smalltv::StatusWeather wx;
+  const WeatherNow& wn = weatherNow();
+  wx.valid = weatherValid();
+  wx.error = weatherError();
+  wx.stale = weatherStale(*S);
+  wx.stage = weatherStageName();
+  wx.http = weatherLastHttp();
+  if (wx.valid) {
+    wx.tempC = wn.tempC;
+    wx.highC = wn.highC;
+    wx.lowC = wn.lowC;
+    wx.windKmh = wn.windKmh;
+    wx.humidity = wn.humidity;
+    wx.code = wn.code;
+    wx.isDay = wn.isDay;
+    wx.updated = wn.updated;
+  }
+  if (weatherLastTryMs()) { wx.hasTried = true; wx.triedAgo = (millis() - weatherLastTryMs()) / 1000; }
+  if (weatherLastOkMs())  { wx.hasOk = true;    wx.okAgo    = (millis() - weatherLastOkMs()) / 1000; }
+  wx.url = weatherLastUrl().c_str();
+  smalltv::writeStatusWeather(out, wx);
 #endif
 #if WITH_RAIN
   smalltv::StatusRain rn;
@@ -765,6 +818,9 @@ static void handleRefresh() {
 #endif
 #if WITH_RAIN
   rainForceRefresh();
+#endif
+#if WITH_WEATHER
+  weatherForceRefresh();
 #endif
   server.send(200, "application/json", "{\"ok\":true}");
 }

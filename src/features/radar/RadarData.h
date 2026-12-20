@@ -9,6 +9,7 @@ struct Aircraft {
   float   track;       // ground track, degrees (0 = N, 90 = E); NAN if unknown
   float   gs;          // ground speed, knots; NAN if unknown
   int32_t altFt;       // barometric altitude, ft (0 when on ground / unknown)
+  uint32_t hex;        // ICAO 24-bit address, 0 when the feed sent none
   char    callsign[9]; // flight id, trimmed
   float   distKm;      // flat-earth distance approximation from home
   float   bearingDeg;  // bearing from home, degrees (0 = N)

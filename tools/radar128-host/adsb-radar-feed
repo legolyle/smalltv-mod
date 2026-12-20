@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Convert dump1090-mutability aircraft.json into the shape the SmallTV radar
+firmware expects (aircraft[] with gs / alt_baro) and write it to
+/run/dump1090-mutability/radar-aircraft.json (served at /data/radar-aircraft.json)."""
+import json, os, time
+
+SRC = "/run/dump1090-mutability/aircraft.json"
+DST = "/run/dump1090-mutability/radar-aircraft.json"
+TMP = DST + ".tmp"
+
+def convert():
+    try:
+        with open(SRC) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return
+    out = []
+    for a in data.get("aircraft", []):
+        if "lat" not in a or "lon" not in a:
+            continue
+        b = {"hex": a.get("hex", ""), "lat": a["lat"], "lon": a["lon"]}
+        if a.get("flight"):
+            b["flight"] = a["flight"].strip()
+        if a.get("track") is not None:
+            b["track"] = a["track"]
+        gs = a.get("gs", a.get("speed"))
+        if gs is not None:
+            b["gs"] = gs
+        alt = a.get("alt_baro", a.get("altitude"))
+        if alt is not None:
+            b["alt_baro"] = alt
+        if a.get("seen") is not None:
+            b["seen"] = a["seen"]
+        out.append(b)
+    doc = {"now": data.get("now", time.time()), "aircraft": out}
+    try:
+        with open(TMP, "w") as f:
+            json.dump(doc, f, separators=(",", ":"))
+        os.replace(TMP, DST)
+    except OSError:
+        pass
+
+while True:
+    convert()
+    time.sleep(0.5)

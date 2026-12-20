@@ -223,18 +223,21 @@ void ClockSettings::fromJson(JsonObjectConst o) {
 void ButtonSettings::setDefaults() {
   sensitivity = DEFAULT_BTN_SENS;
   shortAction = DEFAULT_BTN_SHORT;
+  doubleAction = DEFAULT_BTN_DOUBLE;
   longAction  = DEFAULT_BTN_LONG;
 }
 
 void ButtonSettings::toJson(JsonObject o) const {
   o["sensitivity"] = sensitivity;
   o["shortAction"] = shortAction;
+  o["doubleAction"] = doubleAction;
   o["longAction"]  = longAction;
 }
 
 void ButtonSettings::fromJson(JsonObjectConst o) {
   if (o["sensitivity"].is<int>()) sensitivity = constrain((int)o["sensitivity"], 50, 99);
   if (o["shortAction"].is<int>()) shortAction = constrain((int)o["shortAction"], 0, BTN_ACT_MAX);
+  if (o["doubleAction"].is<int>()) doubleAction = constrain((int)o["doubleAction"], 0, BTN_ACT_MAX);
   if (o["longAction"].is<int>())  longAction  = constrain((int)o["longAction"],  0, BTN_ACT_MAX);
 }
 
@@ -417,6 +420,7 @@ void RadarSettings::setDefaults() {
   useDevice = true;
   source = DEFAULT_RADAR_SRC;
   webhookUrl = "";
+  supplementUrl = "";
   rangeKm = DEFAULT_RADAR_RANGE_KM;
   pollSec = DEFAULT_RADAR_POLL_SEC;
   unitsMi = false;
@@ -426,10 +430,10 @@ void RadarSettings::setDefaults() {
   showMap = true;
   uiScale = 1;            // medium
   minAltFt = 0;           // show all
-  markerColor = 0xFF0000;  // original red aircraft markers
-  lineColor = 0x424142;    // original C_DGRAY (RGB565 0x4208)
-  textColor = 0x848284;    // original C_GRAY (RGB565 0x8410)
-  airportColor = 0x0082FF; // original blue airport names and diamonds
+  markerColor = 0xFF9A1F;  // amber aircraft icons (tagged radar look)
+  lineColor = 0x1E8C4A;    // dim phosphor-green grid
+  textColor = 0xB6F2C6;    // pale green-white labels and overlays
+  airportColor = 0x3DA5FF; // cyan-blue airport names and diamonds
   airportCount = 0;
   for (uint8_t i = 0; i < MAX_AIRPORTS; i++) {
     airports[i].icao[0] = 0;
@@ -444,6 +448,7 @@ void RadarSettings::toJson(JsonObject o) const {
   o["source"]      = (source == RADAR_SRC_WEBHOOK) ? "webhook"
                    : (source == RADAR_SRC_ADSBLOL) ? "adsblol" : "adsbfi";
   o["webhookUrl"]  = webhookUrl;
+  o[F("supplementUrl")] = supplementUrl;
   o["rangeKm"]     = rangeKm;
   o["pollSec"]     = pollSec;
   o["unitsMi"]     = unitsMi;
@@ -488,6 +493,8 @@ void RadarSettings::fromJson(JsonObjectConst o) {
     else                                      source = DEFAULT_RADAR_SRC;
   }
   if (o["webhookUrl"].is<const char*>()) webhookUrl = o["webhookUrl"].as<String>();
+  if (o[F("supplementUrl")].is<const char*>()) supplementUrl = o[F("supplementUrl")].as<String>();
+  if (supplementUrl.length() >= MAX_URL_LEN) supplementUrl.remove(MAX_URL_LEN - 1);
   if (o["rangeKm"].is<int>())    rangeKm = constrain((int)o["rangeKm"], 1, 500);
   if (o["pollSec"].is<int>())    pollSec = constrain((int)o["pollSec"], 3, 3600);
   if (o["unitsMi"].is<bool>())   unitsMi = o["unitsMi"];
@@ -571,6 +578,36 @@ void RainSettings::fromJson(JsonObjectConst o) {
 }
 
 // ===========================================================================
+// Weather slice
+// ===========================================================================
+void WeatherSettings::setDefaults() {
+  useRadarLocation = true;
+  lat = lon = 0;
+  feedUrl = DEFAULT_WEATHER_URL;
+  pollSec = DEFAULT_WEATHER_POLL_SEC;
+  unitsF = false;
+}
+
+void WeatherSettings::toJson(JsonObject o) const {
+  o["useRadarLocation"] = useRadarLocation;
+  o["lat"]     = lat;
+  o["lon"]     = lon;
+  o["feedUrl"] = feedUrl;
+  o["pollSec"] = pollSec;
+  o["unitsF"]  = unitsF;
+}
+
+void WeatherSettings::fromJson(JsonObjectConst o) {
+  if (o["useRadarLocation"].is<bool>()) useRadarLocation = o["useRadarLocation"];
+  if (o["lat"].is<float>() || o["lat"].is<int>()) lat = constrain(o["lat"].as<float>(), -90.0f, 90.0f);
+  if (o["lon"].is<float>() || o["lon"].is<int>()) lon = constrain(o["lon"].as<float>(), -180.0f, 180.0f);
+  if (o["feedUrl"].is<const char*>()) feedUrl = o["feedUrl"].as<String>();
+  if (o["pollSec"].is<int>()) pollSec = constrain((int)o["pollSec"], 60, 3600);
+  if (o["unitsF"].is<bool>()) unitsF = o["unitsF"];
+  if (feedUrl.length() >= MAX_URL_LEN) feedUrl.remove(MAX_URL_LEN - 1);
+}
+
+// ===========================================================================
 // Top-level settings
 // ===========================================================================
 void Settings::setDefaults() {
@@ -591,6 +628,7 @@ void Settings::setDefaults() {
   carouselTicker = carouselUsage = carouselRadar = carouselHa = true;
   carouselRain = false;    // opt in: fetches from a third-party service, nobody gets it from an upgrade
   carouselTheme = false;   // opt in: needs an installed theme, else the slot shows an error
+  carouselWeather = false; // opt in: needs a weather feed configured
   httpTimeout = DEFAULT_HTTP_TIMEOUT;
 
   brightness = DEFAULT_BRIGHTNESS;
@@ -602,6 +640,7 @@ void Settings::setDefaults() {
   usage.setDefaults();
   radar.setDefaults();
   rain.setDefaults();
+  weather.setDefaults();
   ha.setDefaults();
   clock.setDefaults();
   display.setDefaults();
@@ -687,6 +726,7 @@ void settingsToJson(const Settings& s, JsonObject root, bool includeSecrets) {
   root["mode"]              = (s.mode == MODE_THEME)    ? "theme"
                             : (s.mode == MODE_RAIN)     ? "rain"
                             : (s.mode == MODE_RADAR)    ? "radar"
+                            : (s.mode == MODE_WEATHER)  ? "weather"
                             : (s.mode == MODE_USAGE)    ? "usage"
                             : (s.mode == MODE_HA)       ? "ha"
                             : (s.mode == MODE_CAROUSEL) ? "carousel" : "stocks";
@@ -697,6 +737,7 @@ void settingsToJson(const Settings& s, JsonObject root, bool includeSecrets) {
   root["carouselHa"]        = s.carouselHa;
   root["carouselTheme"]     = s.carouselTheme;
   root[F("carouselRain")]      = s.carouselRain;
+  root[F("carouselWeather")]   = s.carouselWeather;
   root["httpTimeout"]       = s.httpTimeout;
   root["brightness"]        = s.brightness;
   root["autoBrightness"]    = s.autoBrightness;
@@ -708,6 +749,7 @@ void settingsToJson(const Settings& s, JsonObject root, bool includeSecrets) {
   s.usage.toJson(root["usage"].to<JsonObject>());
   s.radar.toJson(root["radar"].to<JsonObject>());
   s.rain.toJson(root["rain"].to<JsonObject>());
+  s.weather.toJson(root["weather"].to<JsonObject>());
   s.ha.toJson(root["ha"].to<JsonObject>(), includeSecrets);
   s.clock.toJson(root["clock"].to<JsonObject>());
   s.display.toJson(root["display"].to<JsonObject>());
@@ -765,6 +807,7 @@ void settingsApplyJson(Settings& s, JsonObjectConst root) {
     s.mode = m.equalsIgnoreCase("theme")    ? MODE_THEME
            : m.equalsIgnoreCase("rain")     ? MODE_RAIN
            : m.equalsIgnoreCase("radar")    ? MODE_RADAR
+           : m.equalsIgnoreCase("weather")  ? MODE_WEATHER
            : m.equalsIgnoreCase("usage")    ? MODE_USAGE
            : m.equalsIgnoreCase("ha")       ? MODE_HA
            : m.equalsIgnoreCase("carousel") ? MODE_CAROUSEL
@@ -787,6 +830,7 @@ void settingsApplyJson(Settings& s, JsonObjectConst root) {
   if (root["carouselHa"].is<bool>())      s.carouselHa = root["carouselHa"];
   if (root["carouselTheme"].is<bool>())   s.carouselTheme = root["carouselTheme"];
   if (root[F("carouselRain")].is<bool>())    s.carouselRain = root[F("carouselRain")];
+  if (root[F("carouselWeather")].is<bool>()) s.carouselWeather = root[F("carouselWeather")];
 
   if (root["httpTimeout"].is<int>())        s.httpTimeout = constrain((int)root["httpTimeout"], 1000, 20000);
   if (root["brightness"].is<int>())         s.brightness = constrain((int)root["brightness"], 0, 100);
@@ -804,6 +848,7 @@ void settingsApplyJson(Settings& s, JsonObjectConst root) {
   // Radar has no legacy flat layout; only apply when its nested object is present.
   if (root["radar"].is<JsonObjectConst>()) s.radar.fromJson(root["radar"].as<JsonObjectConst>());
   if (root["rain"].is<JsonObjectConst>()) s.rain.fromJson(root["rain"].as<JsonObjectConst>());
+  if (root["weather"].is<JsonObjectConst>()) s.weather.fromJson(root["weather"].as<JsonObjectConst>());
   // HA has no legacy flat layout either; only apply when its object is present.
   if (root["ha"].is<JsonObjectConst>()) s.ha.fromJson(root["ha"].as<JsonObjectConst>());
   if (root["clock"].is<JsonObjectConst>()) s.clock.fromJson(root["clock"].as<JsonObjectConst>());

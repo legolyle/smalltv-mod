@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Cached adsb.lol / adsb.fi relay for the SmallTV radar supplement.
+
+The public ADS-B APIs answer over HTTPS with 16 KB TLS records. The ESP8266
+(BearSSL) cannot hold a record that large, so the device cannot read them
+directly. This relay runs on a LAN host (the same machine as the local ADS-B
+receiver is ideal), fetches the public feed over HTTPS, and serves the same
+normalized JSON over plain HTTP:
+
+    http://<host>:8083/public-aircraft.json?lat=30.50&lon=-81.56&dist=25
+
+`dist` is kilometres, as the firmware sends it; the relay converts it to the
+feed's nautical miles (plus a little margin). `provider=lol` (default) uses
+api.adsb.lol, `provider=fi` uses opendata.adsb.fi.
+
+The firmware merges this feed with the local receiver's feed, drops duplicate
+ICAO addresses and keeps the local (primary) position. Point the Radar tab's
+"Supplemental feed" field at the URL above.
+
+No API key. Answers are cached for CACHE_SEC so a 10 s radar poll does not turn
+into one upstream request per second. A failed upstream serves the last good
+answer (marked stale) or HTTP 502 when there is none.
+"""
+import json
+import math
+import sys
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = 8083
+CACHE_SEC = 10
+TIMEOUT = 8
+USER_AGENT = "smalltv-radar-supplement"
+
+# key -> (monotonic seconds, body bytes)
+_cache = {}
+
+
+def upstream(provider, lat, lon, km):
+    nm = max(1, int(math.ceil(km / 1.852)) + 1)
+    if provider == "fi":
+        url = ("https://opendata.adsb.fi/api/v3/lat/%.4f/lon/%.4f/dist/%d"
+               % (lat, lon, nm))
+    else:
+        url = ("https://api.adsb.lol/v2/lat/%.4f/lon/%.4f/dist/%d"
+               % (lat, lon, nm))
+    req = urllib.request.Request(url, headers={
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json",
+    })
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        data = json.load(r)
+    aircraft = data.get("ac") or data.get("aircraft") or []
+    out = []
+    for a in aircraft:
+        if "lat" not in a or "lon" not in a:
+            continue
+        b = {"hex": a.get("hex", ""), "lat": a["lat"], "lon": a["lon"]}
+        flight = a.get("flight")
+        if flight:
+            b["flight"] = flight.strip()
+        if a.get("track") is not None:
+            b["track"] = a["track"]
+        gs = a.get("gs", a.get("speed"))
+        if gs is not None:
+            b["gs"] = gs
+        alt = a.get("alt_baro", a.get("altitude"))
+        if alt is not None:
+            b["alt_baro"] = alt
+        out.append(b)
+    doc = {"ac": out, "source": provider, "updated": int(time.time())}
+    return json.dumps(doc, separators=(",", ":")).encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "smalltv-radar-supplement/1.0"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (self.address_string(), fmt % args))
+
+    def _send(self, code, body, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra:
+            for k, v in extra.items():
+                self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path not in ("/public-aircraft.json", "/radar-public.json", "/"):
+            self._send(404, b'{"ok":false,"error":"not found"}')
+            return
+        params = urllib.parse.parse_qs(parsed.query)
+        try:
+            lat = float(params.get("lat", ["0"])[0])
+            lon = float(params.get("lon", ["0"])[0])
+            km = float(params.get("dist", ["50"])[0])
+        except ValueError:
+            self._send(400, b'{"ok":false,"error":"bad coordinates"}')
+            return
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not (1 <= km <= 500):
+            self._send(400, b'{"ok":false,"error":"coordinates out of range"}')
+            return
+        provider = (params.get("provider", ["lol"])[0] or "lol").lower()
+        if provider not in ("lol", "fi"):
+            self._send(400, b'{"ok":false,"error":"provider must be lol or fi"}')
+            return
+        key = (provider, round(lat, 3), round(lon, 3), int(km))
+        now = time.monotonic()
+        hit = _cache.get(key)
+        if hit and now - hit[0] < CACHE_SEC:
+            self._send(200, hit[1])
+            return
+        try:
+            body = upstream(provider, lat, lon, km)
+        except Exception as e:  # noqa: BLE001 - the relay reports everything
+            if hit:
+                self._send(200, hit[1], {"X-Supplement-Stale": "1"})
+            else:
+                err = json.dumps({"ok": False, "error": str(e)[:120]}).encode()
+                self._send(502, err)
+            return
+        _cache[key] = (now, body)
+        # Keep the cache small: the device uses one location, but a moving
+        # test or a browser may create a few keys.
+        if len(_cache) > 16:
+            oldest = min(_cache, key=lambda k: _cache[k][0])
+            _cache.pop(oldest, None)
+        self._send(200, body)
+
+
+def main():
+    server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    sys.stderr.write("adsb-public-feed listening on :%d\n" % PORT)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

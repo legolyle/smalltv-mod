@@ -171,6 +171,7 @@ struct RadarSettings {
   bool     useDevice;     // true: use the device location (clock settings)
   uint8_t  source;        // RADAR_SRC_ADSBFI, RADAR_SRC_ADSBLOL or RADAR_SRC_WEBHOOK
   String   webhookUrl;    // LAN proxy base URL (when source=webhook)
+  String   supplementUrl; // optional second feed (public ADS-B LAN relay)
   uint16_t rangeKm;       // outer ring radius
   uint16_t pollSec;       // refresh period
   bool     unitsMi;       // show distances in miles instead of km
@@ -217,11 +218,28 @@ struct RainSettings {
 // ---- Physical button slice (device-wide) -----------------------------------
 // Only acted on where BTN_PIN exists, but the fields persist everywhere so a
 // config export/import round-trips across boards. sensitivity is the touch press
-// threshold as a percent of the idle baseline; shortAction/longAction are BTN_ACT_*.
+// threshold as a percent of the idle baseline (unused by a digital button);
+// shortAction/doubleAction/longAction are BTN_ACT_*.
 struct ButtonSettings {
   uint8_t sensitivity;   // press when touchRead < baseline * sensitivity/100 (50..99)
   uint8_t shortAction;   // BTN_ACT_*
+  uint8_t doubleAction;  // BTN_ACT_* (digital buttons only)
   uint8_t longAction;    // BTN_ACT_*
+
+  void setDefaults();
+  void toJson(JsonObject o) const;
+  void fromJson(JsonObjectConst o);
+};
+
+// ---- Weather screen feature slice -----------------------------------------
+// Current conditions from a small HTTP JSON feed (the local Open-Meteo proxy by
+// default). Metric feed values; unitsF only changes how they are drawn.
+struct WeatherSettings {
+  bool     useRadarLocation;  // true: use the radar's centre location
+  float    lat, lon;          // own location when that is off (0,0 = not set)
+  String   feedUrl;           // http://host/path, may already carry a query
+  uint16_t pollSec;           // refresh period
+  bool     unitsF;            // show °F and mph instead of °C and km/h
 
   void setDefaults();
   void toJson(JsonObject o) const;
@@ -245,7 +263,7 @@ struct Settings {
 
   // --- Carousel (mode == MODE_CAROUSEL): dwell + which features rotate ---
   uint16_t carouselSec;
-  bool carouselTicker, carouselUsage, carouselRadar, carouselHa, carouselTheme, carouselRain;
+  bool carouselTicker, carouselUsage, carouselRadar, carouselHa, carouselTheme, carouselRain, carouselWeather;
 
   // --- Shared HTTP / display ---
   uint16_t httpTimeout; // ms
@@ -259,6 +277,7 @@ struct Settings {
   UsageSettings   usage;
   RadarSettings   radar;
   RainSettings    rain;
+  WeatherSettings weather;  // current conditions screen
   HaSettings      ha;        // MQTT broker for HA screens
   ClockSettings   clock;
   DisplaySettings display;   // panel colour correction
@@ -274,6 +293,8 @@ inline float radarLat(const Settings& s) { return s.radar.useDevice ? s.clock.la
 inline float radarLon(const Settings& s) { return s.radar.useDevice ? s.clock.lon : s.radar.lon; }
 inline float rainLat(const Settings& s) { return s.rain.useDevice ? s.clock.lat : s.rain.lat; }
 inline float rainLon(const Settings& s) { return s.rain.useDevice ? s.clock.lon : s.rain.lon; }
+inline float weatherLat(const Settings& s) { return s.weather.useRadarLocation ? radarLat(s) : s.weather.lat; }
+inline float weatherLon(const Settings& s) { return s.weather.useRadarLocation ? radarLon(s) : s.weather.lon; }
 
 // Persistence
 bool settingsBegin();                       // mount LittleFS

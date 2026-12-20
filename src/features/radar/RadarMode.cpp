@@ -83,30 +83,82 @@ static int scaleR(float base, float k) {
   return v < 2 ? 2 : v;
 }
 
-// Filled heading triangle centred at (x,y), nose pointing along track (deg, cw N).
-// `k` scales the triangle with the UI-size setting.
-static void planeTri(Arduino_GFX* gfx, int x, int y, float trackDeg, float k, uint16_t color) {
-  const float L = 12.0f * k, W = 8.0f * k, B = 7.0f * k;  // nose, half-width, tail setback
-  float th = trackDeg * (float)PI / 180.0f;
-  float ct = cosf(th), st = sinf(th);
-  // local (lx=right, ly=nose) -> screen: sx = x + lx*ct + ly*st; sy = y + lx*st - ly*ct
-  int nx = x + (int)lroundf(0 * ct + L * st);
-  int ny = y + (int)lroundf(0 * st - L * ct);
-  int lx = x + (int)lroundf(-W * ct + (-B) * st);
-  int ly = y + (int)lroundf(-W * st - (-B) * ct);
-  int rx = x + (int)lroundf(W * ct + (-B) * st);
-  int ry = y + (int)lroundf(W * st - (-B) * ct);
-  gfx->fillTriangle(nx, ny, lx, ly, rx, ry, color);
+// Rotate a local point (lx = right wing, ly = nose) around (x,y) by a track.
+static inline void rotLocal(int x, int y, float ct, float st, float lx, float ly,
+                            int& ox, int& oy) {
+  ox = x + (int)lroundf(lx * ct + ly * st);
+  oy = y + (int)lroundf(lx * st - ly * ct);
 }
 
-// Label bounding box + AABB overlap test, used to declutter callsigns: labels
-// are placed nearest-first and any that would collide with one already drawn are
-// dropped (the plane's triangle still shows).
-struct LblBox { int16_t x, y, w, h; };
-static bool boxHit(const LblBox& a, const LblBox& b) {
-  return !(a.x + a.w <= b.x || b.x + b.w <= a.x ||
-           a.y + a.h <= b.y || b.y + b.h <= a.y);
+static void triLocal(Arduino_GFX* gfx, int x, int y, float ct, float st, float k,
+                     float ax, float ay, float bx, float by, float cx, float cy,
+                     uint16_t color) {
+  int x1, y1, x2, y2, x3, y3;
+  rotLocal(x, y, ct, st, ax * k, ay * k, x1, y1);
+  rotLocal(x, y, ct, st, bx * k, by * k, x2, y2);
+  rotLocal(x, y, ct, st, cx * k, cy * k, x3, y3);
+  gfx->fillTriangle(x1, y1, x2, y2, x3, y3, color);
 }
+
+// Little top-down plane silhouette (fuselage, swept main wings, tailplane)
+// rotated to the aircraft's ground track. Local frame: +y = nose, +x = right.
+static void planeIcon(Arduino_GFX* gfx, int x, int y, float trackDeg, float k,
+                      uint16_t color) {
+  float th = trackDeg * (float)PI / 180.0f;
+  float ct = cosf(th), st = sinf(th);
+  // Fuselage: pointed nose and tapered body.
+  triLocal(gfx, x, y, ct, st, k, 0.0f, -7.4f, 1.15f, -0.2f, -1.15f, -0.2f, color);
+  triLocal(gfx, x, y, ct, st, k, 1.15f, -0.2f, 0.75f, 6.4f, -1.15f, -0.2f, color);
+  triLocal(gfx, x, y, ct, st, k, 0.75f, 6.4f, -0.75f, 6.4f, -1.15f, -0.2f, color);
+  // Swept main wings.
+  triLocal(gfx, x, y, ct, st, k, -1.05f, -1.9f, -1.05f, 1.0f, -6.2f, 3.0f, color);
+  triLocal(gfx, x, y, ct, st, k,  1.05f, -1.9f,  6.2f, 3.0f,  1.05f, 1.0f, color);
+  // Tailplane.
+  triLocal(gfx, x, y, ct, st, k, -0.70f, 4.7f, -0.70f, 6.1f, -3.1f, 6.8f, color);
+  triLocal(gfx, x, y, ct, st, k,  0.70f, 4.7f,  3.1f, 6.8f,  0.70f, 6.1f, color);
+}
+
+// Label bounding box + AABB overlap test, used to declutter callsigns. All
+// labels stay fully inside the round GC9A01 glass (radius ~120 px).
+struct LblBox { int16_t x, y, w, h; };
+static const int LABEL_SAFE_R = 117;
+
+static bool boxHit(const LblBox& a, const LblBox& b) {
+  return !(a.x + a.w + 2 <= b.x || b.x + b.w + 2 <= a.x ||
+           a.y + a.h + 2 <= b.y || b.y + b.h + 2 <= a.y);
+}
+
+static bool boxInCircle(int x, int y, int w, int h) {
+  static const int dxs[4] = {0, 1, 0, 1};
+  static const int dys[4] = {0, 0, 1, 1};
+  for (int i = 0; i < 4; i++) {
+    int px = x + dxs[i] * w - CX;
+    int py = y + dys[i] * h - CY;
+    if (px * px + py * py > LABEL_SAFE_R * LABEL_SAFE_R) return false;
+  }
+  return true;
+}
+
+static void drawCardinal(Arduino_GFX* gfx, const char* t, float deg, int r,
+                         uint16_t color) {
+  float a = deg * (float)PI / 180.0f;
+  int px = CX + (int)lroundf(r * sinf(a));
+  int py = CY - (int)lroundf(r * cosf(a));
+  int w = gfxTextW(t, 1);
+  gfx->setTextSize(1);
+  gfx->setTextColor(color);
+  gfx->setCursor(px - w / 2, py - GFX_FONT_H / 2);
+  gfx->print(t);
+}
+
+// A callsign tag chosen during the placement pass, drawn before the icons so
+// its black backing never hides a plane.
+struct PlacedLabel {
+  uint8_t  idx;
+  int16_t  x, y, w, h;
+  uint8_t  fs;
+  bool     hasAlt;
+};
 
 // ---- the radar view --------------------------------------------------------
 static void drawRadar(const Settings& s) {
@@ -114,21 +166,42 @@ static void drawRadar(const Settings& s) {
   if (!gfx) return;
   const float range = (float)s.radar.rangeKm;
   const uint8_t sc = s.radar.uiScale;                             // 0=small,1=med,2=large
-  const uint8_t txt = (sc == 0) ? 1 : 2;                          // built-in font scale
+  const uint8_t txt = (sc == 0) ? 1 : 2;                          // overlay text scale
+  const uint8_t labelSize = (sc == 2) ? 2 : 1;                    // tag font scale
   const float   k = (sc == 0) ? 0.65f : (sc == 2 ? 1.5f : 1.0f);  // marker geometry scale
-  const int lblDX = scaleR(9, k);
   drawBackground(gfx, s);
 
-  // Independent radar colors; the grid remains one pixel wide.
-  const uint16_t markerColor = tintRadarColor(s.radar.markerColor);
-  const uint16_t gridColor = tintRadarColor(s.radar.lineColor);
-  const uint16_t textColor = tintRadarColor(s.radar.textColor);
+  // Independent radar colors.
+  const uint16_t markerColor  = tintRadarColor(s.radar.markerColor);
+  const uint16_t gridColor    = tintRadarColor(s.radar.lineColor);
+  const uint16_t textColor    = tintRadarColor(s.radar.textColor);
   const uint16_t airportColor = tintRadarColor(s.radar.airportColor);
+  const uint16_t vectorColor  = tintRadarColor(0xFF5CB4);   // pink leader lines
+
+  // Sonar grid: outer + two inner range rings, crosshairs, compass ticks.
   gfx->drawCircle(CX, CY, RR, gridColor);
-  gfx->drawCircle(CX, CY, RR / 2, gridColor);
+  gfx->drawCircle(CX, CY, (RR * 2) / 3, gridColor);
+  gfx->drawCircle(CX, CY, RR / 3, gridColor);
   gfx->drawFastVLine(CX, CY - RR, 2 * RR, gridColor);
   gfx->drawFastHLine(CX - RR, CY, 2 * RR, gridColor);
-  gfxDrawCentered("N", CY - RR + 2, txt, textColor);   // just inside the top of the ring
+  for (int deg = 15; deg < 360; deg += 15) {
+    if (deg % 90 == 0) continue;                // axis lines already there
+    int len = (deg % 45 == 0) ? 6 : 3;
+    float a = deg * (float)PI / 180.0f;
+    float sa = sinf(a), ca = cosf(a);
+    int x1 = CX + (int)lroundf((float)(RR - len) * sa);
+    int y1 = CY - (int)lroundf((float)(RR - len) * ca);
+    int x2 = CX + (int)lroundf((float)RR * sa);
+    int y2 = CY - (int)lroundf((float)RR * ca);
+    gfx->drawLine(x1, y1, x2, y2, gridColor);
+  }
+
+  // Compass cardinals just inside the outer ring.
+  const int cardR = RR - 11;
+  drawCardinal(gfx, "N", 0.0f, cardR, textColor);
+  drawCardinal(gfx, "E", 90.0f, cardR, textColor);
+  drawCardinal(gfx, "S", 180.0f, cardR, textColor);
+  drawCardinal(gfx, "W", 270.0f, cardR, textColor);
 
   // Home-area airports (projected like aircraft).
   int ad = scaleR(5, k);
@@ -151,85 +224,132 @@ static void drawRadar(const Settings& s) {
     }
   }
 
-  // Aircraft, nearest first.
-  uint8_t n = radarCount();
-  LblBox  lbl[MAX_AIRCRAFT];    // labels already placed (for declutter)
+  const uint8_t n = radarCount();
+
+  // Round-screen overlays inside the visible circle: range bottom centre,
+  // aircraft count under the N marker.
+  char rng[16];
+  if (s.radar.unitsMi) snprintf(rng, sizeof(rng), "%d mi", (int)lroundf(s.radar.rangeKm * 0.621371f));
+  else                 snprintf(rng, sizeof(rng), "%d km", s.radar.rangeKm);
+  const int rw = gfxTextW(rng, txt);
+  const int rh = GFX_FONT_H * txt;
+  const int rx = CX - rw / 2;
+  const int ry = CY + RR - 8 - rh;
+
+  char cnt[12];
+  snprintf(cnt, sizeof(cnt), "%d ac", n);
+  const int cw = gfxTextW(cnt, 1);
+  const int cx = CX - cw / 2;
+  const int cy = CY - RR + 18;
+
+  // Reserve overlays + the home marker so aircraft tags never cover them.
+  static LblBox lbl[MAX_AIRCRAFT + 4];
   uint8_t nLbl = 0;
+  lbl[nLbl++] = {(int16_t)(rx - 2), (int16_t)(ry - 1), (int16_t)(rw + 4), (int16_t)(rh + 2)};
+  lbl[nLbl++] = {(int16_t)(cx - 2), (int16_t)(cy - 1), (int16_t)(cw + 4), (int16_t)(GFX_FONT_H + 2)};
+  lbl[nLbl++] = {(int16_t)(CX - 6), (int16_t)(CY - 6), 12, 12};
+
+  // First pass: place callsign/altitude tags around each aircraft, keeping
+  // them inside the round glass and clear of other tags and overlays.
+  static PlacedLabel placed[MAX_AIRCRAFT];
+  uint8_t nPlaced = 0;
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
-
-    if (a.distKm > range) {                 // beyond the ring -> bearing dot on rim
-      if (!s.radar.showRimDots) continue;
-      int x, y;
-      polar(RR, a.bearingDeg, x, y);
-      gfx->fillCircle(x, y, scaleR(3, k), markerColor);
-      continue;
-    }
-
+    if (a.distKm > range || !s.radar.showLabels || !a.callsign[0]) continue;
     int x, y;
     polar(a.distKm / range * RR, a.bearingDeg, x, y);
+    int csW = (int)strlen(a.callsign) * GFX_FONT_W * labelSize;
+    char alt[16];
+    bool hasAlt = a.altFt > 0;
+    if (hasAlt) snprintf(alt, sizeof(alt), "FL%03d", (int)(a.altFt / 100));
+    int altW = hasAlt ? (int)strlen(alt) * GFX_FONT_W * labelSize : 0;
+    int lw = csW > altW ? csW : altW;
+    int lineGap = (labelSize == 2) ? 2 : 1;
+    int lh = GFX_FONT_H * labelSize + (hasAlt ? lineGap + GFX_FONT_H * labelSize : 0);
+    int gap = scaleR(9, k);
+    int candX[4] = { x + gap, x - gap - lw, x - lw / 2, x - lw / 2 };
+    int candY[4] = { y - lh / 2, y - lh / 2, y - gap - lh, y + gap };
+    for (int c = 0; c < 4; c++) {
+      LblBox box = {(int16_t)candX[c], (int16_t)candY[c], (int16_t)lw, (int16_t)lh};
+      if (!boxInCircle(box.x, box.y, box.w, box.h)) continue;
+      bool clash = false;
+      for (uint8_t j = 0; j < nLbl; j++) if (boxHit(box, lbl[j])) { clash = true; break; }
+      if (clash) continue;
+      if (nLbl < MAX_AIRCRAFT + 4) lbl[nLbl++] = box;
+      if (nPlaced < MAX_AIRCRAFT)
+        placed[nPlaced++] = {i, box.x, box.y, box.w, box.h, labelSize, hasAlt};
+      break;
+    }
+  }
 
+  // Second pass: leader vectors and beyond-range rim dots (under the tags).
+  for (uint8_t i = 0; i < n; i++) {
+    const Aircraft& a = aircraftAt(i);
+    if (a.distKm > range) {
+      if (s.radar.showRimDots) {
+        int x, y;
+        polar(RR, a.bearingDeg, x, y);
+        gfx->fillCircle(x, y, scaleR(3, k), markerColor);
+      }
+      continue;
+    }
     if (s.radar.showVectors && !isnan(a.gs) && !isnan(a.track)) {
+      int x, y;
+      polar(a.distKm / range * RR, a.bearingDeg, x, y);
       float th = a.track * (float)PI / 180.0f;
       float len = constrain(a.gs * 0.08f, 6.0f, 24.0f) * k;
       int ex = x + (int)lroundf(sinf(th) * len);
       int ey = y - (int)lroundf(cosf(th) * len);
-      gfx->drawLine(x, y, ex, ey, C_MAGENTA);
+      gfx->drawLine(x, y, ex, ey, vectorColor);
     }
+  }
 
-    if (!isnan(a.track)) planeTri(gfx, x, y, a.track, k, markerColor);
+  // Draw tags with a black backing so they stay readable over the grid.
+  for (uint8_t j = 0; j < nPlaced; j++) {
+    const PlacedLabel& pl = placed[j];
+    const Aircraft& a = aircraftAt(pl.idx);
+    gfx->fillRect(pl.x - 2, pl.y - 1, pl.w + 4, pl.h + 2, C_BLACK);
+    int altY = pl.y + GFX_FONT_H * pl.fs + (pl.fs == 2 ? 2 : 1);
+    gfx->setTextSize(pl.fs);
+    gfx->setTextColor(markerColor);
+    gfx->setCursor(pl.x, pl.y);
+    gfx->print(a.callsign);
+    if (pl.hasAlt) {
+      char alt[16];
+      snprintf(alt, sizeof(alt), "FL%03d", (int)(a.altFt / 100));
+      gfx->setTextColor(textColor);
+      gfx->setCursor(pl.x, altY);
+      gfx->print(alt);
+    }
+  }
+
+  // Third pass: plane icons on top of tags/vectors.
+  for (uint8_t i = 0; i < n; i++) {
+    const Aircraft& a = aircraftAt(i);
+    if (a.distKm > range) continue;
+    int x, y;
+    polar(a.distKm / range * RR, a.bearingDeg, x, y);
+    if (!isnan(a.track)) planeIcon(gfx, x, y, a.track, k, markerColor);
     else                 gfx->fillCircle(x, y, scaleR(4, k), markerColor);
-
-    if (s.radar.showLabels && a.callsign[0]) {
-      int lw = (int)strlen(a.callsign) * 6 * txt;
-      int lh = 8 * txt + (a.altFt > 0 ? 8 : 0);
-      // Right of the marker by default; flip to its left when the label would
-      // run off the panel, and clamp as a last resort so it never clips.
-      int lx = x + lblDX;
-      if (lx + lw > TFT_WIDTH - 2) lx = x - lblDX - lw;
-      if (lx < 2) lx = 2;
-      if (lx + lw > TFT_WIDTH - 2) lx = TFT_WIDTH - 2 - lw;
-      LblBox box = {(int16_t)lx, (int16_t)(y - (txt == 1 ? 4 : 8)),
-                    (int16_t)lw, (int16_t)lh};
-      bool clash = false;
-      for (uint8_t j = 0; j < nLbl; j++) if (boxHit(box, lbl[j])) { clash = true; break; }
-      if (!clash) {                          // skip labels that would collide
-        if (nLbl < MAX_AIRCRAFT) lbl[nLbl++] = box;
-        gfx->setTextSize(txt);
-        gfx->setTextColor(textColor);
-        gfx->setCursor(box.x, box.y);
-        gfx->print(a.callsign);
-        if (a.altFt > 0) {
-          char fl[11];
-          snprintf(fl, sizeof(fl), "FL%03d", (int)(a.altFt / 100));
-          gfx->setTextSize(1);
-          gfx->setCursor(box.x, y + (txt == 1 ? 6 : 10));
-          gfx->print(fl);
-        }
-      }
-    }
   }
 
   // Home marker on top.
   gfx->fillCircle(CX, CY, scaleR(4, k), C_GREEN);
 
-  // Overlays: range (top-left), aircraft count (top-right), error dot.
-  char hdr[16];
-  if (s.radar.unitsMi) snprintf(hdr, sizeof(hdr), "%d mi", (int)lroundf(s.radar.rangeKm * 0.621371f));
-  else                 snprintf(hdr, sizeof(hdr), "%d km", s.radar.rangeKm);
+  // Overlays (with black backing).
+  gfx->fillRect(rx - 2, ry - 1, rw + 4, rh + 2, C_BLACK);
   gfx->setTextSize(txt);
   gfx->setTextColor(textColor);
-  gfx->setCursor(3, 3);
-  gfx->print(hdr);
+  gfx->setCursor(rx, ry);
+  gfx->print(rng);
 
-  char cnt[10];
-  snprintf(cnt, sizeof(cnt), "%d ac", n);
-  gfx->setTextSize(txt);
+  gfx->fillRect(cx - 2, cy - 1, cw + 4, GFX_FONT_H + 2, C_BLACK);
+  gfx->setTextSize(1);
   gfx->setTextColor(textColor);
-  gfx->setCursor(TFT_WIDTH - gfxTextW(cnt, txt) - 3, 3);
+  gfx->setCursor(cx, cy);
   gfx->print(cnt);
 
-  if (radarError()) gfx->fillCircle(6, TFT_HEIGHT - 7, 4, C_RED);
+  if (radarError()) gfx->fillCircle(CX - 52, CY + RR - 26, 3, C_RED);
 }
 
 // ---- DisplayMode ----------------------------------------------------------

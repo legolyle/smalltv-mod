@@ -76,6 +76,14 @@ struct StatusRadar {
   bool hasTried = false, hasOk = false;
   uint32_t triedAgo = 0, okAgo = 0;
   const char* url = "";         // left out when empty
+  // Optional public supplement (radar.supplementUrl): left out when not set.
+  const char* suppUrl = "";
+  bool suppError = false;
+  const char* suppStage = "";
+  int suppHttp = 0;
+  uint16_t suppSeen = 0, suppAdded = 0;
+  bool suppHasTried = false, suppHasOk = false;
+  uint32_t suppTriedAgo = 0, suppOkAgo = 0;
 };
 struct StatusRain {
   uint8_t frames = 0;
@@ -102,6 +110,32 @@ struct StatusRain {
   uint32_t windOkAgo = 0;
   int16_t windDir = -1;               // the arrow on screen: wind FROM, degrees; left out (with
   uint16_t windKmh = 0;               // its speed) when no arrow is shown
+};
+
+// The physical button, on boards that wire one. `level` is the raw pin and
+// `presses` the presses seen since boot: enough to confirm the GPIO from
+// /api/status without a serial console.
+struct StatusButton {
+  bool     digital = false;
+  uint8_t  pin = 0;
+  uint8_t  level = 0;
+  bool     pressed = false;
+  uint32_t presses = 0;
+};
+
+// The weather screen's last fetch. The values are the held answer (metric);
+// `stale` says it is older than the refresh period plus WEATHER_STALE_MS.
+struct StatusWeather {
+  bool valid = false, error = false, stale = false;
+  const char* stage = "";
+  int http = 0;                       // left out when 0
+  float tempC = 0, highC = 0, lowC = 0, windKmh = 0;
+  uint8_t humidity = 0, code = 0;
+  bool isDay = false;
+  uint32_t updated = 0;               // left out when 0
+  bool hasTried = false, hasOk = false;
+  uint32_t triedAgo = 0, okAgo = 0;
+  const char* url = "";               // left out when empty
 };
 
 namespace statusout {
@@ -316,6 +350,17 @@ template <class Out> void writeStatusRadar(Out& out, const StatusRadar& r) {
   if (r.hasTried) member(out, PSTR(",\"triedAgo\":"), r.triedAgo);
   if (r.hasOk) member(out, PSTR(",\"okAgo\":"), r.okAgo);
   if (r.url[0]) member(out, PSTR(",\"url\":"), r.url);
+  if (r.suppUrl[0]) {
+    member(out, PSTR(",\"supplement\":{\"url\":"), r.suppUrl);
+    member(out, PSTR(",\"error\":"), r.suppError);
+    member(out, PSTR(",\"stage\":"), r.suppStage);
+    if (r.suppHttp) member(out, PSTR(",\"http\":"), r.suppHttp);
+    member(out, PSTR(",\"seenAc\":"), r.suppSeen);
+    member(out, PSTR(",\"added\":"), r.suppAdded);
+    if (r.suppHasTried) member(out, PSTR(",\"triedAgo\":"), r.suppTriedAgo);
+    if (r.suppHasOk) member(out, PSTR(",\"okAgo\":"), r.suppOkAgo);
+    jsonout::raw(out, PSTR("}"));
+  }
   jsonout::raw(out, PSTR("}"));
 }
 
@@ -356,9 +401,43 @@ template <class Out> void writeStatusRain(Out& out, const StatusRain& r) {
   jsonout::raw(out, PSTR("}"));
 }
 
+// `,"button":{"digital":...,"pin":...,"level":...,"pressed":...,"presses":...}`.
+template <class Out> void writeStatusButton(Out& out, const StatusButton& b) {
+  using statusout::member;
+  member(out, PSTR(",\"button\":{\"digital\":"), b.digital);
+  member(out, PSTR(",\"pin\":"), b.pin);
+  member(out, PSTR(",\"level\":"), b.level);
+  member(out, PSTR(",\"pressed\":"), b.pressed);
+  member(out, PSTR(",\"presses\":"), b.presses);
+  jsonout::raw(out, PSTR("}"));
+}
+
+// `,"weather":{...}`.
+template <class Out> void writeStatusWeather(Out& out, const StatusWeather& w) {
+  using statusout::member;
+  member(out, PSTR(",\"weather\":{\"valid\":"), w.valid);
+  member(out, PSTR(",\"error\":"), w.error);
+  member(out, PSTR(",\"stale\":"), w.stale);
+  member(out, PSTR(",\"stage\":"), w.stage);
+  if (w.http) member(out, PSTR(",\"http\":"), w.http);
+  if (w.valid) {
+    member(out, PSTR(",\"tempC\":"), w.tempC);
+    member(out, PSTR(",\"highC\":"), w.highC);
+    member(out, PSTR(",\"lowC\":"), w.lowC);
+    member(out, PSTR(",\"windKmh\":"), w.windKmh);
+    member(out, PSTR(",\"humidity\":"), w.humidity);
+    member(out, PSTR(",\"code\":"), w.code);
+    member(out, PSTR(",\"isDay\":"), w.isDay);
+  }
+  if (w.updated) member(out, PSTR(",\"updated\":"), w.updated);
+  if (w.hasTried) member(out, PSTR(",\"triedAgo\":"), w.triedAgo);
+  if (w.hasOk) member(out, PSTR(",\"okAgo\":"), w.okAgo);
+  if (w.url[0]) member(out, PSTR(",\"url\":"), w.url);
+  jsonout::raw(out, PSTR("}"));
+}
+
 // Closes the object and sends the last piece.
 template <class Out> void writeStatusEnd(Out& out) {
   jsonout::raw(out, PSTR("}"));
   out.flush();
-}
-}
+}}

@@ -8,6 +8,7 @@
 #include "RadarJsonAllocator.h"
 #include <math.h>
 #include <new>
+#include <stdlib.h>
 #include <string.h>
 
 // What the radar holds only while it is in use (its mode, or ticked in the
@@ -55,6 +56,17 @@ static uint16_t   g_seenAc = 0;
 static uint32_t   g_lastTryMs = 0;
 static String     g_lastUrl;
 
+// The optional second feed (public ADS-B relay). Kept apart from the primary
+// diagnostics so /api/status can say which one failed.
+static bool       g_suppError = false;
+static RadarStage g_suppStage = RADAR_IDLE;
+static int        g_suppHttp = 0;
+static uint16_t   g_suppSeen = 0;
+static uint16_t   g_suppAdded = 0;
+static uint32_t   g_suppLastTryMs = 0;
+static uint32_t   g_suppLastOkMs = 0;
+static String     g_suppUrl;
+
 uint8_t         radarCount()      { return g_count; }
 const Aircraft& aircraftAt(uint8_t i) { return g_heap->ac[i]; }   // i < radarCount(): 0 without g_heap
 uint32_t        radarLastOkMs()   { return g_lastOkMs; }
@@ -67,6 +79,15 @@ uint16_t      radarTlsRx()     { return g_tlsRx; }
 uint16_t      radarSeenAc()    { return g_seenAc; }
 uint32_t      radarLastTryMs() { return g_lastTryMs; }
 const String& radarLastUrl()   { return g_lastUrl; }
+
+bool         radarSupplementError()    { return g_suppError; }
+RadarStage   radarSupplementStage()    { return g_suppStage; }
+int          radarSupplementHttp()     { return g_suppHttp; }
+uint16_t     radarSupplementSeen()     { return g_suppSeen; }
+uint16_t     radarSupplementAdded()    { return g_suppAdded; }
+uint32_t     radarSupplementLastTryMs(){ return g_suppLastTryMs; }
+uint32_t     radarSupplementLastOkMs() { return g_suppLastOkMs; }
+const String& radarSupplementLastUrl() { return g_suppUrl; }
 
 const char* radarStageName() {
   switch (g_stage) {
@@ -81,6 +102,25 @@ const char* radarStageName() {
     case RADAR_FILTERED_ALL:  return "all filtered out";
     case RADAR_NO_MFLN:       return "server needs 16 KB TLS records";
     case RADAR_OK:            return "ok";
+    case RADAR_SUPPLEMENT_ONLY: return "public supplement only";
+    default:                  return "idle";
+  }
+}
+
+const char* radarSupplementStageName() {
+  switch (g_suppStage) {
+    case RADAR_NO_HOME:       return "no home set";
+    case RADAR_LOW_HEAP:      return "skipped, low heap";
+    case RADAR_CONNECT_FAIL:  return "connect failed";
+    case RADAR_ENCODING_ERROR:return "encoding error";
+    case RADAR_TIMEOUT:       return "poll timed out";
+    case RADAR_HTTP_ERROR:    return "http error";
+    case RADAR_PARSE_FAIL:    return "parse failed";
+    case RADAR_NO_AC:         return "no aircraft in feed";
+    case RADAR_FILTERED_ALL:  return "all filtered out";
+    case RADAR_NO_MFLN:       return "server needs 16 KB TLS records";
+    case RADAR_OK:            return "ok";
+    case RADAR_SUPPLEMENT_ONLY: return "public supplement only";
     default:                  return "idle";
   }
 }
@@ -149,6 +189,30 @@ static void insertNearest(Aircraft* list, uint8_t& count, const Aircraft& t) {
   if (count < MAX_AIRCRAFT) count++;
 }
 
+// Supplement merge: the local receiver sees some aircraft the public network
+// does not (and vice versa), so the second feed only adds. The same ICAO
+// address is never shown twice, and the primary feed wins (its position is
+// the one the local receiver actually heard).
+static bool sameAircraft(const Aircraft& a, const Aircraft& b) {
+  if (a.hex && b.hex) return a.hex == b.hex;
+  return a.callsign[0] && b.callsign[0] && strcmp(a.callsign, b.callsign) == 0;
+}
+
+static uint8_t mergeAircraft(const Aircraft* src, uint8_t n) {
+  if (!g_heap) return 0;
+  uint8_t added = 0;
+  for (uint8_t i = 0; i < n; i++) {
+    bool dup = false;
+    for (uint8_t j = 0; j < g_count; j++)
+      if (sameAircraft(src[i], g_heap->ac[j])) { dup = true; break; }
+    if (dup) continue;
+    const uint8_t before = g_count;
+    insertNearest(g_heap->ac, g_count, src[i]);
+    if (g_count > before) added++;
+  }
+  return added;
+}
+
 static void trimTail(char* s) {
   int n = strlen(s);
   while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t')) s[--n] = 0;
@@ -212,6 +276,19 @@ static String buildWebhookUrl(const Settings& s) {
   u += "lat=" + String(radarLat(s), 4);
   u += "&lon=" + String(radarLon(s), 4);
   u += "&dist=" + String(s.radar.rangeKm);   // webhook works in km
+  return u;
+}
+
+// The optional second feed speaks the same query language as the webhook: a
+// LAN relay that turns a public ADS-B feed into plain HTTP (the ESP8266 cannot
+// read the public feeds' 16 KB TLS records directly).
+static String buildSupplementUrl(const Settings& s) {
+  String u = s.radar.supplementUrl;
+  char sep = (u.indexOf('?') >= 0) ? '&' : '?';
+  u += sep;
+  u += "lat=" + String(radarLat(s), 4);
+  u += "&lon=" + String(radarLon(s), 4);
+  u += "&dist=" + String(s.radar.rangeKm);
   return u;
 }
 
@@ -294,6 +371,8 @@ static void collectAircraft(const Settings& s, JsonObjectConst a,
   t.track = (a["track"].is<float>() || a["track"].is<int>()) ? a["track"].as<float>() : NAN;
   t.gs = (a["gs"].is<float>() || a["gs"].is<int>()) ? a["gs"].as<float>() : NAN;
   t.altFt = a["alt_baro"].is<int>() ? a["alt_baro"].as<int>() : 0;
+  const char* hx = a["hex"] | "";
+  t.hex = hx[0] ? (uint32_t)strtoul(hx, nullptr, 16) : 0;
   if (s.radar.minAltFt > 0 && t.altFt < (int32_t)s.radar.minAltFt) return;
   const char* flight = a["flight"] | (a["hex"] | "");
   strlcpy(t.callsign, flight, sizeof(t.callsign));
@@ -328,7 +407,9 @@ static size_t radarMaxBlock() { return platformMaxFreeBlock(); }
 #endif
 
 // Keep parser locals out of the TLS connection frame (upstream #149).
-__attribute__((noinline)) static bool parseAdsb(const Settings& s, Stream& stream) {
+// merge=false: replace the held list with this answer (the primary feed).
+// merge=true:  add new aircraft to the held list (the optional supplement).
+__attribute__((noinline)) static bool parseAdsb(const Settings& s, Stream& stream, bool merge) {
   // Bound one aircraft, the field filter, and fixed candidate storage together.
   // No allocation grows with the aircraft count, on either ESP family.
 #if defined(SMALLTV_FAMILY_ESP8266)
@@ -380,17 +461,26 @@ __attribute__((noinline)) static bool parseAdsb(const Settings& s, Stream& strea
   if (!found) { g_stage = RADAR_NO_AC; return false; }
   // Replace cached results only after the root object is complete. Invalid or
   // incomplete arrays or trailing metadata leave the previous results intact.
-  memcpy(g_heap->ac, pending->values, count * sizeof(Aircraft));
-  g_count = count;
-  g_seenAc = seen;
-  g_lastOkMs = millis();
-  g_error = false;
-  g_stage = count ? RADAR_OK : seen ? RADAR_FILTERED_ALL : RADAR_NO_AC;
+  if (merge) {
+    g_suppSeen = seen;
+    g_suppAdded = mergeAircraft(pending->values, count);
+    g_lastOkMs = millis();          // at least one feed answered with data
+    // The caller snapshots the primary stage around this fetch, so writing it
+    // here is what /api/status reports for the supplement itself.
+    g_stage = count ? RADAR_OK : seen ? RADAR_FILTERED_ALL : RADAR_NO_AC;
+  } else {
+    memcpy(g_heap->ac, pending->values, count * sizeof(Aircraft));
+    g_count = count;
+    g_seenAc = seen;
+    g_lastOkMs = millis();
+    g_error = false;
+    g_stage = count ? RADAR_OK : seen ? RADAR_FILTERED_ALL : RADAR_NO_AC;
+  }
   return true;
 }
 
 // ---- one HTTP(S) GET + parse ----------------------------------------------
-static bool fetchUrl(const Settings& s, const String& url, bool direct) {
+static bool fetchUrl(const Settings& s, const String& url, bool direct, bool merge = false) {
   g_parseError = "";
   g_lastHttp = 0;
   g_seenAc = 0;
@@ -445,9 +535,9 @@ static bool fetchUrl(const Settings& s, const String& url, bool direct) {
   bool ok;
   if (http.header("Transfer-Encoding").equalsIgnoreCase("chunked")) {
     ChunkDecodingStream decoded(body);
-    ok = parseAdsb(s, decoded);
+    ok = parseAdsb(s, decoded, merge);
   } else {
-    ok = parseAdsb(s, body);
+    ok = parseAdsb(s, body, merge);
   }
   if (!ok && limited.expired()) { g_stage = RADAR_TIMEOUT; g_parseError = ""; }
   http.end();
@@ -470,5 +560,43 @@ void radarService(const Settings& s) {
   String url = useWebhook ? buildWebhookUrl(s) : buildDirectUrl(s);
   g_lastUrl = url;
   g_lastTryMs = millis();
-  if (!fetchUrl(s, url, !useWebhook)) g_error = true;   // keep stale aircraft, flag the error
+  const bool primaryOk = fetchUrl(s, url, !useWebhook);
+
+  // Optional public supplement over the LAN relay. It never replaces the
+  // primary feed: it only adds aircraft the local receiver could not see.
+  bool suppOk = false;
+  if (s.radar.supplementUrl.length() >= 8) {
+    String suppUrl = buildSupplementUrl(s);
+    g_suppLastTryMs = millis();
+    g_suppUrl = suppUrl;
+    g_suppSeen = 0;
+    g_suppAdded = 0;
+    // fetchUrl's diagnostics are for the primary feed; keep them, and read the
+    // supplement's own values before putting the primary ones back.
+    const RadarStage savedStage = g_stage;
+    const int savedHttp = g_lastHttp;
+    const uint16_t savedSeen = g_seenAc;
+    const char* savedErr = g_parseError;
+    String savedUrl = g_lastUrl;
+    suppOk = fetchUrl(s, suppUrl, false, true);
+    g_suppStage = g_stage;
+    g_suppHttp = g_lastHttp;
+    g_suppError = !suppOk;
+    if (suppOk) g_suppLastOkMs = millis();
+    g_stage = savedStage;
+    g_lastHttp = savedHttp;
+    g_seenAc = savedSeen;
+    g_parseError = savedErr;
+    g_lastUrl = savedUrl;
+  }
+
+  if (!primaryOk && suppOk) {
+    g_stage = RADAR_SUPPLEMENT_ONLY;   // public data is on screen, local is down
+    g_error = false;
+  } else if (suppOk && g_suppAdded > 0 && g_stage != RADAR_OK) {
+    g_stage = RADAR_SUPPLEMENT_ONLY;   // local answered but had no usable aircraft
+    g_error = false;
+  } else {
+    g_error = !primaryOk;              // keep stale aircraft, flag the error
+  }
 }

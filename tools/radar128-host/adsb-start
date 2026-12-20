@@ -1,0 +1,25 @@
+#!/bin/bash
+# Starts dump1090-mutability (RTL-SDR -> JSON), lighttpd (map + JSON on :8080),
+# the radar feed converter (radar-aircraft.json), the cached Open-Meteo
+# weather proxy on :8082 (radar-weather.json) and the public ADS-B relay on
+# :8083 (public-aircraft.json).
+source /etc/default/adsb-local 2>/dev/null || true
+mkdir -p /run/dump1090-mutability
+ARGS=(--net --quiet --write-json /run/dump1090-mutability)
+[ -n "${ADSB_LAT:-}" ] && ARGS+=(--lat "$ADSB_LAT")
+[ -n "${ADSB_LON:-}" ] && ARGS+=(--lon "$ADSB_LON")
+/usr/bin/dump1090-mutability "${ARGS[@]}" >/tmp/adsb-dump1090.log 2>&1 &
+DPID=$!
+lighttpd -D -f /etc/adsb-lighttpd.conf >/tmp/adsb-lighttpd.out 2>&1 &
+LPID=$!
+python3 /usr/local/bin/adsb-radar-feed >/tmp/adsb-radar-feed.log 2>&1 &
+RPID=$!
+python3 /usr/local/bin/adsb-weather-feed >/tmp/adsb-weather-feed.log 2>&1 &
+WPID=$!
+python3 /usr/local/bin/adsb-public-feed >/tmp/adsb-public-feed.log 2>&1 &
+PUBPID=$!
+trap 'kill $DPID $LPID $RPID $WPID $PUBPID 2>/dev/null; wait 2>/dev/null' TERM INT
+wait -n $DPID $LPID $RPID $WPID $PUBPID
+RC=$?
+kill $DPID $LPID $RPID $WPID $PUBPID 2>/dev/null
+exit $RC
