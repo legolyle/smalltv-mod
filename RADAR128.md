@@ -92,7 +92,7 @@ the supplement, then merges them:
 - duplicate ICAO addresses are dropped
 - the primary (local) position wins
 - the merged list is sorted by distance and capped at `radar.maxAircraft`
-  (default 64, compile-time ceiling 128; 200 does not fit the ESP8266 safely)
+  (default 128, compile-time ceiling 128; 200 does not fit the ESP8266 safely)
 - when traffic exceeds the cap, the radar count reads `N ac MAX` and the web UI
   shows a warning instead of silently hiding aircraft
 - above `radar.denseAfter` (default 24, 0 = never) labels are hidden and each

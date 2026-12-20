@@ -390,7 +390,7 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    <small class="hint">Caps the range list and the button's range cycle, up to 460 km / 286 mi (250 nm is 463 km; the public feed refuses more). Above 100 km is useful with the public supplement (the local receiver's horizon is usually nearer). The device shows the nearest configured aircraft cap and warns when it drops the rest.</small>
    <label>Max aircraft kept</label>
    <input id="radarMaxAircraft" type="number" min="8" max="128" step="8">
-   <small class="hint">Default 64. 128 is the tested ceiling on this ESP8266; 200 does not fit the heap safely. The firmware lowers this further if free heap is short.</small>
+   <small class="hint">Default 128. 128 is the tested ceiling on this ESP8266; 200 does not fit the heap safely. The firmware lowers this further if free heap is short.</small>
    <label>Button range steps (km, comma-separated)</label>
    <input id="radarRangeSteps" type="text" placeholder="5,10,25,50,100,250,460" oninput="radarStepsChanged()">
    <small class="hint">The Range dropdown and the button cycle use these, capped by Max range. Any list up to 16 values, 5–460 km; 460 is always added as the top step (250 nm).</small>
@@ -432,7 +432,7 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    <input id="radarMinAlt" type="number" min="0" max="60000" step="100">
    <small class="hint">Drops ground traffic (parked/taxiing) and low flights. Try <code>500</code> to hide anything on or near the ground.</small>
    <div class="chk" style="margin-top:12px"><input id="showLabels" type="checkbox"><label>Callsign &amp; altitude labels</label></div>
-   <label>Arrows/trails above (aircraft, 0 = never)</label>
+   <label>Switch to arrows/trails at (aircraft, 0 = never)</label>
    <input id="radarDenseAfter" type="number" min="0" max="128" step="1">
    <div class="chk"><input id="showVectors" type="checkbox"><label>Speed / heading vectors</label></div>
    <div class="chk"><input id="showRimDots" type="checkbox"><label>Off-screen traffic dots on the rim</label></div>
@@ -823,7 +823,7 @@ function loadConfig(){return j('/api/config').then(function(c){C=c;
  sv('radarWebhookUrl',r.webhookUrl);
  sv('radarSupplementUrl',r.supplementUrl);
  sc('radarSupplementEnabled',r.supplementEnabled!==false);
- sc('showLabels',r.showLabels); sv('radarDenseAfter',r.denseAfter!=null?r.denseAfter:24); sv('radarMaxAircraft',r.maxAircraft||64); sc('showVectors',r.showVectors); sc('showRimDots',r.showRimDots);
+ sc('showLabels',r.showLabels); sv('radarDenseAfter',r.denseAfter!=null?r.denseAfter:24); sv('radarMaxAircraft',r.maxAircraft||128); sc('showVectors',r.showVectors); sc('showRimDots',r.showRimDots);
  sv('radarUiScale',r.uiScale!=null?r.uiScale:1);
  sv('radarMinAlt',r.minAltFt!=null?r.minAltFt:0);
  sv('radarMarkerColor',r.markerColor||'#ff0000');
@@ -1022,7 +1022,7 @@ function collect(){
    webhookUrl:gv('radarWebhookUrl'),
    supplementUrl:gv('radarSupplementUrl'),
    supplementEnabled:gc('radarSupplementEnabled'),
-   showLabels:gc('showLabels'), denseAfter:numIn(gv('radarDenseAfter'),24,0,128), maxAircraft:numIn(gv('radarMaxAircraft'),64,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
+   showLabels:gc('showLabels'), denseAfter:numIn(gv('radarDenseAfter'),24,0,128), maxAircraft:numIn(gv('radarMaxAircraft'),128,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
    uiScale:parseInt(gv('radarUiScale'))||0, minAltFt:parseInt(gv('radarMinAlt'))||0,
    markerColor:gv('radarMarkerColor')||'#ff0000',
    lineColor:gv('radarLineColor')||'#424142',
@@ -1182,7 +1182,7 @@ function showStatus(s){
  var wb=$('wxBox'); if(wb){wb.textContent=s.weather?wxLine(s.weather):'-';
   wb.style.color=s.weather&&s.weather.error?'var(--red)':(s.weather?'var(--acc)':'var(--mut)');}
  var rw=$('radarWarn');
- if(rw){var rr=s.radar||{}, cap=rr.maxAircraft||(C.radar&&C.radar.maxAircraft)||64;
+ if(rw){var rr=s.radar||{}, cap=rr.maxAircraft||(C.radar&&C.radar.maxAircraft)||128;
   if(rr.truncated)rw.innerHTML='<b style="color:var(--red)">Showing only the nearest '+(rr.count||cap)+' aircraft.</b> More traffic is in range; the ESP8266 keeps '+cap+'. Lower Max range, or accept nearest-only.';
   else rw.textContent='';}
  var tb=$('tickBox');
@@ -1231,7 +1231,7 @@ function radarLine(r){
   t+='; public '+(p.enabled===false?'off':(p.error?'error':p.stage||'idle'));
   if(p.added)t+=' +'+p.added;
   if(p.http&&p.error)t+=' (HTTP '+p.http+')';}
- if(r.truncated)t+='; nearest '+(r.maxAircraft||(C.radar&&C.radar.maxAircraft)||64)+' only';
+ if(r.truncated)t+='; nearest '+(r.maxAircraft||(C.radar&&C.radar.maxAircraft)||128)+' only';
  return t;
 }
 // The weather screen's last fetch. The device sends metric values; the page

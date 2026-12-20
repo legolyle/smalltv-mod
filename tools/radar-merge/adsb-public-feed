@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 8083
 CACHE_SEC = 10
 TIMEOUT = 8
-MAX_OUT = 160         # nearest aircraft relayed; the device keeps its configured cap (default 64, max 128)
+MAX_OUT = 160         # nearest aircraft relayed; the device keeps its configured cap (default 128, max 128)
 USER_AGENT = "smalltv-radar-supplement"
 
 # key -> (monotonic seconds, body bytes)
@@ -56,7 +56,7 @@ def upstream(provider, lat, lon, km):
     aircraft = data.get("ac") or data.get("aircraft") or []
     # Bound what the ESP8266 has to parse: sort by flat-earth distance and
     # relay only the nearest MAX_OUT. The device keeps its configured cap
-    # (default 64, max 128) of the merged local+public list; 160 leaves room
+    # (default 128, max 128) of the merged local+public list; 160 leaves room
     # for duplicates with the local receiver.
     if len(aircraft) > MAX_OUT:
         coslat = math.cos(math.radians(lat))
