@@ -21,6 +21,7 @@
 #include "UsageClient.h"
 #if WITH_RADAR
 #include "RadarClient.h"
+#include "RadarMode.h"
 #endif
 #if WITH_WEATHER
 #include "WeatherClient.h"
@@ -505,6 +506,7 @@ static void handleStatus() {
   smalltv::StatusRadar r;
   r.count = radarCount();          // aircraft currently retained, possibly cached
   r.maxAircraft = radarEffectiveMaxAircraft();
+  r.headingDeg = S->radar.headingDeg;
   r.error = radarError();
   r.stage = radarStageName();      // why the last poll produced what it did
   r.seenAc = radarSeenAc();        // accepted array count; reset at fetch start
@@ -829,6 +831,41 @@ static void handleRefresh() {
   server.send(200, "application/json", "{\"ok\":true}");
 }
 
+#if WITH_RADAR
+// Live heading feed: POST /api/radar/heading with {"deg":123} (or ?deg=123).
+// The value is RAM-only and only accepted while the checkbox is enabled; the
+// saved Radar-tab field remains the boot default.
+static void handleRadarHeading() {
+  if (!requireAuth()) return;
+  if (!S->radar.headingApi) {
+    server.send(403, "application/json", "{\"ok\":false,\"error\":\"heading API disabled\"}");
+    return;
+  }
+  int deg = -1;
+  if (server.hasArg("deg")) {
+    deg = server.arg("deg").toInt();
+  } else if (server.hasArg("plain")) {
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"bad json\"}");
+      return;
+    }
+    if (doc["deg"].is<int>()) deg = doc["deg"];
+  }
+  if (deg < 0 || deg > 359) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"deg 0..359\"}");
+    return;
+  }
+  if (S->radar.headingDeg != (uint16_t)deg) {
+    S->radar.headingDeg = (uint16_t)deg;
+    g_radarMode.wake(*S);
+  }
+  char out[48];
+  snprintf(out, sizeof(out), "{\"ok\":true,\"deg\":%d}", deg);
+  server.send(200, "application/json", out);
+}
+#endif
+
 
 #if WITH_HA
 // Purge every HA screen: empties the local store + deletes /ha_screens.json,
@@ -1127,6 +1164,10 @@ void webPortalBegin(Settings& settings) {
   server.on("/api/factory", HTTP_POST, handleFactory);
   server.on("/api/crash/clear", HTTP_POST, handleCrashClear);
   server.on("/api/refresh", HTTP_POST, handleRefresh);
+#if WITH_RADAR
+  server.on("/api/radar/heading", HTTP_POST, handleRadarHeading);
+  server.on("/api/radar/heading", HTTP_GET, handleRadarHeading);
+#endif
   server.on("/api/export", HTTP_GET, handleExport);
   server.on("/api/import", HTTP_POST, handleImport);
   server.on("/api/checkupdate", HTTP_GET, handleCheckUpdate);

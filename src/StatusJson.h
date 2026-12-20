@@ -68,6 +68,7 @@ struct StatusTicker {
 struct StatusRadar {
   uint8_t count = 0;
   uint8_t maxAircraft = 0;      // effective cap; left out when 0 (test/default)
+  uint16_t headingDeg = 0;      // radar plot rotation; left out when 0
   bool error = false;
   const char* stage = "";
   uint16_t seenAc = 0;
@@ -345,6 +346,7 @@ template <class Out> void writeStatusRadar(Out& out, const StatusRadar& r) {
   using statusout::member;
   member(out, PSTR(",\"radar\":{\"count\":"), r.count);
   if (r.maxAircraft) member(out, PSTR(",\"maxAircraft\":"), r.maxAircraft);
+  if (r.headingDeg) member(out, PSTR(",\"headingDeg\":"), r.headingDeg);
   member(out, PSTR(",\"error\":"), r.error);
   member(out, PSTR(",\"stage\":"), r.stage);
   member(out, PSTR(",\"seenAc\":"), r.seenAc);

@@ -102,6 +102,11 @@ the supplement, then merges them:
   higher tier.
 - **Auto marker tiers** keeps sizes (14/11/8/6/4 px) and text (tier 0 only)
   automatic; the user only chooses shapes. Manual mode exposes every field.
+- Radar plot rotation 0–359° in 1° steps (labels stay upright; the rest of the
+  UI does not rotate). The optional heading API updates it live:
+  `POST /api/radar/heading` with `{"deg":123}` (or `?deg=123`) while the
+  checkbox is enabled. The API value is RAM-only; the Radar-tab value is the
+  boot default.
 - `/api/status` reports `radar.supplement` with its own stage, HTTP code,
   `seenAc` and `added`, plus `radar.truncated`
 

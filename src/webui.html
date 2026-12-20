@@ -463,6 +463,10 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
     </div>
    </div>
    <small class="hint">Neighbour count within the radius selects the tier. Tier 0 is plane; tiers 1–2 allow plane/arrow/circle/line; tiers 3–4 allow arrow/circle/line. Disabled tiers fall through to the next enabled higher tier. Auto uses fixed sizes 14/11/8/6/4 px and text only on tier 0.</small>
+   <label style="margin-top:12px">Radar rotation (degrees, 0–359)</label>
+   <input id="radarHeadingDeg" type="number" min="0" max="359" step="1">
+   <div class="chk"><input id="radarHeadingApi" type="checkbox"><label>Allow real-time heading API</label></div>
+   <small class="hint">Rotates the radar plot only; labels stay upright. With the API enabled: <code>curl -X POST -H 'Content-Type: application/json' -d '{"deg":123}' http://DEVICE/api/radar/heading</code>. The API value is RAM-only; the field above is the saved default.</small>
    <div class="chk"><input id="showVectors" type="checkbox"><label>Speed / heading vectors</label></div>
    <div class="chk"><input id="showRimDots" type="checkbox"><label>Off-screen traffic dots on the rim</label></div>
    <div id="radarMapSlot"></div>
@@ -879,6 +883,7 @@ function loadConfig(){return j('/api/config').then(function(c){C=c;
  sc('showLabels',r.showLabels);
  sc('tierAuto',r.tierAuto!==false);
  sv('tierRadiusPx',r.tierRadiusPx||14);
+ sv('radarHeadingDeg',r.headingDeg||0); sc('radarHeadingApi',!!r.headingApi);
  fillTierShapes();
  var tr=r.tiers||[];
  for(var ti=0;ti<5;ti++){var t=tr[ti]||{};
@@ -1088,7 +1093,7 @@ function collect(){
    webhookUrl:gv('radarWebhookUrl'),
    supplementUrl:gv('radarSupplementUrl'),
    supplementEnabled:gc('radarSupplementEnabled'),
-   showLabels:gc('showLabels'), tierAuto:gc('tierAuto'), tierRadiusPx:numIn(gv('tierRadiusPx'),14,4,40), tiers:tierCollect(), maxAircraft:numIn(gv('radarMaxAircraft'),128,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
+   showLabels:gc('showLabels'), tierAuto:gc('tierAuto'), tierRadiusPx:numIn(gv('tierRadiusPx'),14,4,40), tiers:tierCollect(), headingDeg:numIn(gv('radarHeadingDeg'),0,0,359), headingApi:gc('radarHeadingApi'), maxAircraft:numIn(gv('radarMaxAircraft'),128,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
    uiScale:parseInt(gv('radarUiScale'))||0, minAltFt:parseInt(gv('radarMinAlt'))||0,
    markerColor:gv('radarMarkerColor')||'#ff0000',
    lineColor:gv('radarLineColor')||'#424142',

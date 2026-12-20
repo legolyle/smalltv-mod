@@ -445,6 +445,8 @@ void RadarSettings::setDefaults() {
     tiers[i].size = kAutoSize[i];
     tiers[i].text = (i == 0);
   }
+  headingDeg = 0;
+  headingApi = false;
   showVectors = true;
   showRimDots = true;
   showMap = true;
@@ -479,6 +481,8 @@ void RadarSettings::toJson(JsonObject o) const {
   o[F("maxAircraft")] = maxAircraft;
   o[F("tierAuto")] = tierAuto;
   o[F("tierRadiusPx")] = tierRadiusPx;
+  o[F("headingDeg")] = headingDeg;
+  o[F("headingApi")] = headingApi;
   JsonArray tiersJson = o[F("tiers")].to<JsonArray>();
   for (uint8_t i = 0; i < RADAR_TIERS; i++) {
     JsonObject t = tiersJson.add<JsonObject>();
@@ -543,6 +547,8 @@ void RadarSettings::fromJson(JsonObjectConst o) {
   if (o[F("maxAircraft")].is<int>()) maxAircraft = constrain((int)o[F("maxAircraft")], 8, MAX_AIRCRAFT);
   if (o[F("tierAuto")].is<bool>()) tierAuto = o[F("tierAuto")];
   if (o[F("tierRadiusPx")].is<int>()) tierRadiusPx = constrain((int)o[F("tierRadiusPx")], 4, 40);
+  if (o[F("headingDeg")].is<int>()) headingDeg = constrain((int)o[F("headingDeg")], 0, 359);
+  if (o[F("headingApi")].is<bool>()) headingApi = o[F("headingApi")];
   if (o[F("tiers")].is<JsonArrayConst>()) {
     uint8_t i = 0;
     for (JsonObjectConst t : o[F("tiers")].as<JsonArrayConst>()) {

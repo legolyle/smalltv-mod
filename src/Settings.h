@@ -192,6 +192,8 @@ struct RadarSettings {
   bool     tierAuto;      // automatic sizes/text; the user only picks shapes
   uint8_t  tierRadiusPx;  // neighbour radius that selects a tier
   RadarTierCfg tiers[RADAR_TIERS];
+  uint16_t headingDeg;    // radar plot rotation, 0..359 (text stays upright)
+  bool     headingApi;    // allow POST /api/radar/heading to update it live
   bool     showVectors;   // speed/heading vector line
   bool     showRimDots;   // aircraft beyond the ring as bearing dots on the rim
   bool     showMap;       // the rain map file under the radar (ESP32, map uploaded from the Rain tab)

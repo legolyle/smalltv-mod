@@ -25,8 +25,8 @@ static const int CY = TFT_HEIGHT / 2;
 static const int RR = 112;                 // outer ring radius, px
 
 // dist/bearing polar -> screen xy (bearing 0 = N = up, cw).
-static void polar(float distPx, float brgDeg, int& x, int& y) {
-  float a = brgDeg * (float)PI / 180.0f;
+static void polar(float distPx, float brgDeg, int& x, int& y, float offsetDeg = 0.0f) {
+  float a = (brgDeg + offsetDeg) * (float)PI / 180.0f;
   x = CX + (int)lroundf(distPx * sinf(a));
   y = CY - (int)lroundf(distPx * cosf(a));
 }
@@ -229,6 +229,7 @@ static void drawRadar(const Settings& s) {
   Arduino_GFX* gfx = gfxDev();
   if (!gfx) return;
   const float range = (float)s.radar.rangeKm;
+  const float off = (float)s.radar.headingDeg;   // radar plot rotation, text upright
   const uint8_t sc = s.radar.uiScale;                             // 0=small,1=med,2=large
   const uint8_t txt = (sc == 0) ? 1 : 2;                          // overlay text scale
   const uint8_t labelSize = (sc == 2) ? 2 : 1;                    // tag font scale
@@ -246,12 +247,19 @@ static void drawRadar(const Settings& s) {
   gfx->drawCircle(CX, CY, RR, gridColor);
   gfx->drawCircle(CX, CY, (RR * 2) / 3, gridColor);
   gfx->drawCircle(CX, CY, RR / 3, gridColor);
-  gfx->drawFastVLine(CX, CY - RR, 2 * RR, gridColor);
-  gfx->drawFastHLine(CX - RR, CY, 2 * RR, gridColor);
+  {
+    int x1, y1, x2, y2;
+    polar(RR, off, x1, y1);
+    polar(RR, off + 180.0f, x2, y2);
+    gfx->drawLine(x1, y1, x2, y2, gridColor);
+    polar(RR, off + 90.0f, x1, y1);
+    polar(RR, off + 270.0f, x2, y2);
+    gfx->drawLine(x1, y1, x2, y2, gridColor);
+  }
   for (int deg = 15; deg < 360; deg += 15) {
     if (deg % 90 == 0) continue;                // axis lines already there
     int len = (deg % 45 == 0) ? 6 : 3;
-    float a = deg * (float)PI / 180.0f;
+    float a = (deg + off) * (float)PI / 180.0f;
     float sa = sinf(a), ca = cosf(a);
     int x1 = CX + (int)lroundf((float)(RR - len) * sa);
     int y1 = CY - (int)lroundf((float)(RR - len) * ca);
@@ -262,10 +270,10 @@ static void drawRadar(const Settings& s) {
 
   // Compass cardinals just inside the outer ring.
   const int cardR = RR - 11;
-  drawCardinal(gfx, "N", 0.0f, cardR, textColor);
-  drawCardinal(gfx, "E", 90.0f, cardR, textColor);
-  drawCardinal(gfx, "S", 180.0f, cardR, textColor);
-  drawCardinal(gfx, "W", 270.0f, cardR, textColor);
+  drawCardinal(gfx, "N", off, cardR, textColor);
+  drawCardinal(gfx, "E", off + 90.0f, cardR, textColor);
+  drawCardinal(gfx, "S", off + 180.0f, cardR, textColor);
+  drawCardinal(gfx, "W", off + 270.0f, cardR, textColor);
 
   // Home-area airports (projected like aircraft).
   int ad = scaleR(5, k);
@@ -274,7 +282,7 @@ static void drawRadar(const Settings& s) {
     geo(radarLat(s), radarLon(s), s.radar.airports[i].lat, s.radar.airports[i].lon, d, b);
     if (d > range) continue;
     int x, y;
-    polar(d / range * RR, b, x, y);
+    polar(d / range * RR, b, x, y, off);
     // Airport diamonds and names share one color.
     gfx->drawLine(x, y - ad, x + ad, y, airportColor);
     gfx->drawLine(x + ad, y, x, y + ad, airportColor);
@@ -303,7 +311,7 @@ static void drawRadar(const Settings& s) {
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
     int px, py;
-    polar(a.distKm / range * RR, a.bearingDeg, px, py);
+    polar(a.distKm / range * RR, a.bearingDeg, px, py, off);
     sx[i] = (int16_t)px;
     sy[i] = (int16_t)py;
     nearCount[i] = 0;
@@ -387,7 +395,7 @@ static void drawRadar(const Settings& s) {
     if (a.distKm > range) {
       if (s.radar.showRimDots) {
         int x, y;
-        polar(RR, a.bearingDeg, x, y);
+        polar(RR, a.bearingDeg, x, y, off);
         gfx->fillCircle(x, y, scaleR(3, k), markerColor);
       }
       continue;
