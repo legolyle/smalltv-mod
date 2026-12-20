@@ -430,9 +430,13 @@
 // Bound RAM: nearest N aircraft kept/drawn, and a few home-area airports.
 #define MAX_AIRCRAFT     128  // compile-time ceiling; radar.maxAircraft picks the runtime cap
 #define DEFAULT_RADAR_AIRCRAFT 128
-#define DEFAULT_RADAR_DENSE_AFTER 24    // reduce full icons above this many
-#define DEFAULT_RADAR_DENSE_RELEASE 18  // restore them below this many
-#define DEFAULT_RADAR_FULL_ICONS 12     // nearest aircraft kept as full planes/labels
+#define RADAR_TIERS             5
+#define RADAR_TIER_RADIUS_DEFAULT 14   // neighbour distance for density tiers, px
+#define RADAR_SHAPE_PLANE       0
+#define RADAR_SHAPE_ARROW       1
+#define RADAR_SHAPE_CIRCLE      2
+#define RADAR_SHAPE_LINE        3
+#define RADAR_SHAPE_MAX         3
 #define MAX_AIRPORTS      6
 #define MAX_ICAO_LEN      8      // ICAO ident + NUL (e.g. "LSZH")
 

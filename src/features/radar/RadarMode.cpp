@@ -118,6 +118,70 @@ static void planeIcon(Arduino_GFX* gfx, int x, int y, float trackDeg, float k,
   triLocal(gfx, x, y, ct, st, k,  0.70f, 4.7f,  3.1f, 6.8f,  0.70f, 6.1f, color);
 }
 
+// Marker tiers. The density band is the number of other aircraft within
+// radar.tierRadiusPx pixels: 0, 1, 2-3, 4-5, 6+. A disabled manual tier
+// funnels to the next enabled higher tier, then to the nearest lower one.
+static const uint8_t kAutoSize[RADAR_TIERS] = {14, 11, 8, 6, 4};
+
+static uint8_t tierBand(uint8_t neighbours) {
+  return neighbours == 0 ? 0 : neighbours == 1 ? 1
+       : neighbours <= 3  ? 2 : neighbours <= 5 ? 3 : 4;
+}
+
+static uint8_t resolveTier(const Settings& s, uint8_t band) {
+  for (uint8_t i = band; i < RADAR_TIERS; i++)
+    if (s.radar.tierAuto || s.radar.tiers[i].enabled) return i;
+  for (int i = (int)band - 1; i >= 0; i--)
+    if (s.radar.tierAuto || s.radar.tiers[i].enabled) return (uint8_t)i;
+  return 0xFF;
+}
+
+static void tierLook(const Settings& s, uint8_t i, uint8_t& shape, uint8_t& size, bool& text) {
+  shape = s.radar.tiers[i].shape;
+  size  = s.radar.tiers[i].size;
+  text  = s.radar.tiers[i].text;
+  if (s.radar.tierAuto) { size = kAutoSize[i]; text = (i == 0); }
+  if (i == 0) shape = RADAR_SHAPE_PLANE;
+  else if (i >= 3 && shape == RADAR_SHAPE_PLANE) shape = RADAR_SHAPE_ARROW;
+  if (shape > RADAR_SHAPE_MAX) shape = RADAR_SHAPE_CIRCLE;
+  size = constrain(size, 2, 32);
+}
+
+static void drawMarker(Arduino_GFX* gfx, int x, int y, float track,
+                       uint8_t shape, uint8_t size, uint16_t color) {
+  const float sz = (float)size;
+  if (shape == RADAR_SHAPE_CIRCLE) {
+    gfx->fillCircle(x, y, size / 2 < 2 ? 2 : size / 2, color);
+    return;
+  }
+  if (shape == RADAR_SHAPE_LINE) {
+    if (!isnan(track)) {
+      const float th = track * (float)PI / 180.0f;
+      const float dx = sinf(th) * sz * 0.5f, dy = cosf(th) * sz * 0.5f;
+      gfx->drawLine(x - (int)lroundf(dx), y + (int)lroundf(dy),
+                    x + (int)lroundf(dx), y - (int)lroundf(dy), color);
+    } else {
+      gfx->fillCircle(x, y, 2, color);
+    }
+    return;
+  }
+  if (shape == RADAR_SHAPE_ARROW) {
+    if (!isnan(track)) {
+      const float th = track * (float)PI / 180.0f;
+      const float ct = cosf(th), st = sinf(th);
+      const float half = sz * 0.5f;
+      triLocal(gfx, x, y, ct, st, 1.0f,
+               0.0f, -half, half * 0.7f, half, -half * 0.7f, half, color);
+    } else {
+      gfx->fillCircle(x, y, 2, color);
+    }
+    return;
+  }
+  // Plane: the silhouette is about 14 px across at scale 1.
+  if (!isnan(track)) planeIcon(gfx, x, y, track, sz / 14.0f, color);
+  else               gfx->fillCircle(x, y, size / 4 < 2 ? 2 : size / 4, color);
+}
+
 // Label bounding box + AABB overlap test, used to declutter callsigns. All
 // labels stay fully inside the round GC9A01 glass (radius ~120 px).
 struct LblBox { int16_t x, y, w, h; };
@@ -161,7 +225,7 @@ struct PlacedLabel {
 };
 
 // ---- the radar view --------------------------------------------------------
-static void drawRadar(const Settings& s, uint8_t& fullLimit) {
+static void drawRadar(const Settings& s) {
   Arduino_GFX* gfx = gfxDev();
   if (!gfx) return;
   const float range = (float)s.radar.rangeKm;
@@ -225,31 +289,17 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
   }
 
   const uint8_t n = radarCount();
-  // Tiered display with hysteresis: the nearest fullIcons aircraft keep full
-  // silhouettes and labels; the rest become small arrows with short trails.
-  // Above denseAfter the cap drops to fullIcons; it is restored only below
-  // denseRelease, so a count hovering near the boundary cannot flap.
-  uint8_t high = s.radar.denseAfter;
-  uint8_t low = s.radar.denseRelease;
-  if (high == 0) {
-    fullLimit = 0;                 // tiering off: everything full
-  } else {
-    if (low >= high) low = high > 0 ? high - 1 : 0;
-    if (n >= high) fullLimit = constrain((int)s.radar.fullIcons, 1, n ? n : 1);
-    else if (n <= low) fullLimit = 0;
-    // else keep the previous state (hysteresis)
-  }
-  const uint8_t full = fullLimit == 0 ? n : (fullLimit < n ? fullLimit : n);
   const bool labels = s.radar.showLabels;
+  const uint8_t radius = constrain((int)s.radar.tierRadiusPx, 4, 40);
 
-  // Regional density: count other aircraft within 14 px on the glass (about
-  // 1.9 mm at 187 PPI). 0 neighbours = full plane, 1 = medium triangle,
-  // 2-3 = small triangle, 4+ = dot. Positions are computed once and reused by
-  // the three passes below.
+  // Regional density: count other aircraft within the configured radius.
+  // The count selects a configurable tier (shape/size/text). Positions are
+  // computed once and reused by the three passes below.
   static int16_t sx[MAX_AIRCRAFT];
   static int16_t sy[MAX_AIRCRAFT];
   static uint8_t nearCount[MAX_AIRCRAFT];
-  const int nearR2 = 14 * 14;
+  static uint8_t tierIdx[MAX_AIRCRAFT];
+  const int nearR2 = (int)radius * radius;
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
     int px, py;
@@ -267,6 +317,8 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
       if (dx * dx + dy * dy <= nearR2) nearCount[i]++;
     }
   }
+  for (uint8_t i = 0; i < n; i++)
+    tierIdx[i] = resolveTier(s, tierBand(nearCount[i]));
 
   // Round-screen overlays inside the visible circle: range bottom centre,
   // aircraft count under the N marker.
@@ -298,7 +350,11 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
   uint8_t nPlaced = 0;
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
-    if (a.distKm > range || !labels || i >= full || nearCount[i] || !a.callsign[0]) continue;
+    if (a.distKm > range || !labels || tierIdx[i] >= RADAR_TIERS || !a.callsign[0]) continue;
+    uint8_t tShape, tSize;
+    bool tText;
+    tierLook(s, tierIdx[i], tShape, tSize, tText);
+    if (!tText) continue;
     const int x = sx[i];
     const int y = sy[i];
     int csW = (int)strlen(a.callsign) * GFX_FONT_W * labelSize;
@@ -373,26 +429,19 @@ static void drawRadar(const Settings& s, uint8_t& fullLimit) {
     }
   }
 
-  // Third pass: marker on top of tags/vectors, chosen by local density.
+  // Third pass: marker on top of tags/vectors, chosen by the resolved tier.
   for (uint8_t i = 0; i < n; i++) {
     const Aircraft& a = aircraftAt(i);
     if (a.distKm > range) continue;
     const int x = sx[i], y = sy[i];
-    const uint8_t nd = nearCount[i];
-    if (nd == 0) {
-      if (!isnan(a.track)) planeIcon(gfx, x, y, a.track, k, markerColor);
-      else                 gfx->fillCircle(x, y, scaleR(4, k), markerColor);
-    } else if (nd >= 4) {
-      gfx->fillCircle(x, y, scaleR(2, k), markerColor);
-    } else if (!isnan(a.track)) {
-      const float th = a.track * (float)PI / 180.0f;
-      const float ct = cosf(th), st = sinf(th);
-      const float ak = (k > 1.0f) ? 1.0f : k;
-      if (nd == 1) triLocal(gfx, x, y, ct, st, ak, 0.0f, -6.0f, 4.0f, 4.0f, -4.0f, 4.0f, markerColor);
-      else         triLocal(gfx, x, y, ct, st, ak, 0.0f, -4.0f, 2.6f, 3.0f, -2.6f, 3.0f, markerColor);
-    } else {
-      gfx->fillCircle(x, y, scaleR(2, k), markerColor);
+    if (tierIdx[i] >= RADAR_TIERS) {
+      gfx->fillCircle(x, y, 2, markerColor);   // all tiers disabled: minimal dot
+      continue;
     }
+    uint8_t tShape, tSize;
+    bool tText;
+    tierLook(s, tierIdx[i], tShape, tSize, tText);
+    drawMarker(gfx, x, y, a.track, tShape, tSize, markerColor);
   }
 
   // Home marker on top.
@@ -419,7 +468,6 @@ void RadarMode::begin(const Settings& s) {
   radarInit(s);
   renderedOk_ = 0xFFFFFFFF;
   renderedError_ = false;
-  fullLimit_ = 0;
   needRender_ = true;
 }
 
@@ -427,7 +475,6 @@ void RadarMode::invalidate(const Settings& s) {
   radarInit(s);
   radarForceRefresh();
   renderedOk_ = 0xFFFFFFFF;
-  fullLimit_ = 0;
   needRender_ = true;
 }
 
@@ -436,7 +483,7 @@ void RadarMode::render(const Settings& s) {
     gfxMessage("Plane radar", "Set home location", C_YELLOW);
     return;
   }
-  drawRadar(s, fullLimit_);
+  drawRadar(s);
 }
 
 void RadarMode::service(const Settings& s) {

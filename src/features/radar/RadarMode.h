@@ -26,7 +26,6 @@ class RadarMode : public DisplayMode {
 
   uint32_t renderedOk_ = 0xFFFFFFFF;
   bool     renderedError_ = false;
-  uint8_t  fullLimit_ = 0;   // nearest aircraft kept as full icons; 0 = all
   bool     needRender_ = true;
 };
 

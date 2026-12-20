@@ -164,6 +164,14 @@ struct HaSettings {
   void fromJson(JsonObjectConst o);
 };
 
+// One marker tier for the radar's regional density display.
+struct RadarTierCfg {
+  bool    enabled;   // false: funnels to the next enabled higher tier
+  uint8_t shape;     // RADAR_SHAPE_*
+  uint8_t size;      // marker size in pixels
+  bool    text;      // allow callsign/altitude labels on this tier
+};
+
 // ---- Plane radar feature slice --------------------------------------------
 struct RadarSettings {
   float    lat;           // home latitude  (0,0 = not set yet)
@@ -179,11 +187,11 @@ struct RadarSettings {
   uint16_t pollSec;       // refresh period
   bool     unitsMi;       // show distances in miles instead of km
 
-  bool     showLabels;    // callsign + altitude next to each aircraft
+  bool     showLabels;    // master label switch
   uint8_t  maxAircraft;   // runtime cap, <= MAX_AIRCRAFT (memory/display tradeoff)
-  uint8_t  denseAfter;    // reduce full icons above this many; 0 = never
-  uint8_t  denseRelease;  // restore full icons below this many (hysteresis)
-  uint8_t  fullIcons;     // nearest aircraft drawn as full planes + labels
+  bool     tierAuto;      // automatic sizes/text; the user only picks shapes
+  uint8_t  tierRadiusPx;  // neighbour radius that selects a tier
+  RadarTierCfg tiers[RADAR_TIERS];
   bool     showVectors;   // speed/heading vector line
   bool     showRimDots;   // aircraft beyond the ring as bearing dots on the rim
   bool     showMap;       // the rain map file under the radar (ESP32, map uploaded from the Rain tab)

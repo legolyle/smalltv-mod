@@ -432,9 +432,19 @@ void RadarSettings::setDefaults() {
   unitsMi = false;
   showLabels = true;
   maxAircraft = DEFAULT_RADAR_AIRCRAFT;
-  denseAfter = DEFAULT_RADAR_DENSE_AFTER;
-  denseRelease = DEFAULT_RADAR_DENSE_RELEASE;
-  fullIcons = DEFAULT_RADAR_FULL_ICONS;
+  tierAuto = true;
+  tierRadiusPx = RADAR_TIER_RADIUS_DEFAULT;
+  static const uint8_t kAutoSize[RADAR_TIERS] = {14, 11, 8, 6, 4};
+  static const uint8_t kAutoShape[RADAR_TIERS] = {
+    RADAR_SHAPE_PLANE, RADAR_SHAPE_PLANE, RADAR_SHAPE_ARROW,
+    RADAR_SHAPE_ARROW, RADAR_SHAPE_CIRCLE
+  };
+  for (uint8_t i = 0; i < RADAR_TIERS; i++) {
+    tiers[i].enabled = true;
+    tiers[i].shape = kAutoShape[i];
+    tiers[i].size = kAutoSize[i];
+    tiers[i].text = (i == 0);
+  }
   showVectors = true;
   showRimDots = true;
   showMap = true;
@@ -467,9 +477,16 @@ void RadarSettings::toJson(JsonObject o) const {
   o["unitsMi"]     = unitsMi;
   o["showLabels"]  = showLabels;
   o[F("maxAircraft")] = maxAircraft;
-  o[F("denseAfter")] = denseAfter;
-  o[F("denseRelease")] = denseRelease;
-  o[F("fullIcons")] = fullIcons;
+  o[F("tierAuto")] = tierAuto;
+  o[F("tierRadiusPx")] = tierRadiusPx;
+  JsonArray tiersJson = o[F("tiers")].to<JsonArray>();
+  for (uint8_t i = 0; i < RADAR_TIERS; i++) {
+    JsonObject t = tiersJson.add<JsonObject>();
+    t["enabled"] = tiers[i].enabled;
+    t["shape"] = tiers[i].shape;
+    t["size"] = tiers[i].size;
+    t["text"] = tiers[i].text;
+  }
   o["showVectors"] = showVectors;
   o["showRimDots"] = showRimDots;
   o[F("showMap")] = showMap;
@@ -524,9 +541,19 @@ void RadarSettings::fromJson(JsonObjectConst o) {
   if (o["unitsMi"].is<bool>())   unitsMi = o["unitsMi"];
   if (o["showLabels"].is<bool>())  showLabels = o["showLabels"];
   if (o[F("maxAircraft")].is<int>()) maxAircraft = constrain((int)o[F("maxAircraft")], 8, MAX_AIRCRAFT);
-  if (o[F("denseAfter")].is<int>()) denseAfter = constrain((int)o[F("denseAfter")], 0, MAX_AIRCRAFT);
-  if (o[F("denseRelease")].is<int>()) denseRelease = constrain((int)o[F("denseRelease")], 0, MAX_AIRCRAFT);
-  if (o[F("fullIcons")].is<int>()) fullIcons = constrain((int)o[F("fullIcons")], 1, MAX_AIRCRAFT);
+  if (o[F("tierAuto")].is<bool>()) tierAuto = o[F("tierAuto")];
+  if (o[F("tierRadiusPx")].is<int>()) tierRadiusPx = constrain((int)o[F("tierRadiusPx")], 4, 40);
+  if (o[F("tiers")].is<JsonArrayConst>()) {
+    uint8_t i = 0;
+    for (JsonObjectConst t : o[F("tiers")].as<JsonArrayConst>()) {
+      if (i >= RADAR_TIERS) break;
+      if (t["enabled"].is<bool>()) tiers[i].enabled = t["enabled"];
+      if (t["shape"].is<int>()) tiers[i].shape = constrain((int)t["shape"], 0, RADAR_SHAPE_MAX);
+      if (t["size"].is<int>()) tiers[i].size = constrain((int)t["size"], 2, 32);
+      if (t["text"].is<bool>()) tiers[i].text = t["text"];
+      i++;
+    }
+  }
   if (o["showVectors"].is<bool>()) showVectors = o["showVectors"];
   if (o["showRimDots"].is<bool>()) showRimDots = o["showRimDots"];
   if (o[F("showMap")].is<bool>()) showMap = o[F("showMap")];

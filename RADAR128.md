@@ -95,11 +95,13 @@ the supplement, then merges them:
   (default 128, compile-time ceiling 128; 200 does not fit the ESP8266 safely)
 - when traffic exceeds the cap, the radar count reads `N ac MAX` and the web UI
   shows a warning instead of silently hiding aircraft
-- regional marker tiers within 14 px: no neighbour = full plane icon, one =
-  medium triangle, 2–3 = small triangle, 4+ = dot
-- labels only on sparse planes, up to the nearest `radar.fullIcons` (default
-  12); hysteresis reduces the label budget above `radar.denseAfter` (default
-  24) and restores it below `radar.denseRelease` (default 18)
+- regional marker tiers: neighbour count within `radar.tierRadiusPx` (default
+  14 px) selects one of five tiers (0, 1, 2–3, 4–5, 6+). Each tier has an
+  enable switch, shape (plane/arrow/circle/line, restricted per tier), size in
+  pixels and a text switch. Disabled tiers fall through to the next enabled
+  higher tier.
+- **Auto marker tiers** keeps sizes (14/11/8/6/4 px) and text (tier 0 only)
+  automatic; the user only chooses shapes. Manual mode exposes every field.
 - `/api/status` reports `radar.supplement` with its own stage, HTTP code,
   `seenAc` and `added`, plus `radar.truncated`
 
