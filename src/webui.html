@@ -408,6 +408,8 @@ small.hint{display:block;color:var(--mut);margin-top:4px;font-size:12px}
    <div class="chk"><input id="radarSupplementEnabled" type="checkbox"><label>Public supplement enabled</label></div>
    <small class="hint">A second aircraft feed merged with the main one. Duplicate ICAO addresses are dropped and the primary feed wins, so a local receiver plus a public feed shows both nearby and distant traffic. This must be a plain-HTTP LAN relay: the public ADS-B feeds send 16 KB TLS records the ESP8266 cannot hold. The device appends <code>lat</code>, <code>lon</code> and <code>dist</code>. The relay in <code>tools/radar-merge</code> does this for adsb.lol/adsb.fi.</small>
    <small class="hint" id="radarSrcHint"></small>
+   <div class="chk"><input id="radarDirectTls" type="checkbox"><label>Try direct public HTTPS (16 KB TLS buffer)</label></div>
+   <small class="hint">Only for the direct adsb.fi/adsb.lol sources. This mirrors the vendor firmware but uses most of the contiguous heap; if the Status tab reports low heap or a TLS failure, use a LAN relay instead.</small>
   </div>
   <div class="card"><h2>What to show</h2>
    <label>Marker &amp; label size</label>
@@ -880,6 +882,7 @@ function loadConfig(){return j('/api/config').then(function(c){C=c;
  sv('radarWebhookUrl',r.webhookUrl);
  sv('radarSupplementUrl',r.supplementUrl);
  sc('radarSupplementEnabled',r.supplementEnabled!==false);
+ sc('radarDirectTls',!!r.directTls);
  sc('showLabels',r.showLabels);
  sc('tierAuto',r.tierAuto!==false);
  sv('tierRadiusPx',r.tierRadiusPx||14);
@@ -1093,6 +1096,7 @@ function collect(){
    webhookUrl:gv('radarWebhookUrl'),
    supplementUrl:gv('radarSupplementUrl'),
    supplementEnabled:gc('radarSupplementEnabled'),
+   directTls:gc('radarDirectTls'),
    showLabels:gc('showLabels'), tierAuto:gc('tierAuto'), tierRadiusPx:numIn(gv('tierRadiusPx'),14,4,40), tiers:tierCollect(), headingDeg:numIn(gv('radarHeadingDeg'),0,0,359), headingApi:gc('radarHeadingApi'), maxAircraft:numIn(gv('radarMaxAircraft'),128,8,128), showVectors:gc('showVectors'), showRimDots:gc('showRimDots'), showMap:$('radarShowMap')?gc('radarShowMap'):undefined,
    uiScale:parseInt(gv('radarUiScale'))||0, minAltFt:parseInt(gv('radarMinAlt'))||0,
    markerColor:gv('radarMarkerColor')||'#ff0000',

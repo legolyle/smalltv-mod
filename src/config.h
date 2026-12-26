@@ -437,6 +437,7 @@
 #define RADAR_SHAPE_CIRCLE      2
 #define RADAR_SHAPE_LINE        3
 #define RADAR_SHAPE_MAX         3
+#define RADAR_TLS_RX_16K     16384   // direct public HTTPS if the heap can spare it
 #define MAX_AIRPORTS      6
 #define MAX_ICAO_LEN      8      // ICAO ident + NUL (e.g. "LSZH")
 

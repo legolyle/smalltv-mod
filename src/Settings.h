@@ -181,6 +181,7 @@ struct RadarSettings {
   String   webhookUrl;    // LAN proxy base URL (when source=webhook)
   String   supplementUrl; // optional second feed (public ADS-B LAN relay)
   bool     supplementEnabled; // button/web toggle for the supplement
+  bool     directTls;     // direct public HTTPS with a 16 KB TLS RX buffer
   uint16_t rangeKm;       // outer ring radius
   uint16_t maxRangeKm;    // ceiling for the web/button range choices
   String   rangeSteps;    // comma-separated range presets for the select/button

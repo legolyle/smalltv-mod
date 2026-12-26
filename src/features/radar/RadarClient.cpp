@@ -287,7 +287,16 @@ static void probeTls(const Settings& s) {
   g_tlsNoMfln = false;
   if (BearSSL::WiFiClientSecure::probeMaxFragmentLength(host, 443, 512))       g_tlsRx = 512;
   else if (BearSSL::WiFiClientSecure::probeMaxFragmentLength(host, 443, 1024)) g_tlsRx = 1024;
-  else { g_tlsRx = 4096; g_tlsNoMfln = true; }
+  else if (s.radar.directTls) {
+    // The public feeds send 16 KB TLS records and do not negotiate MFLN.
+    // This opt-in path mirrors the vendor firmware: a 16 KB BearSSL RX
+    // buffer, at the cost of most of the remaining contiguous heap.
+    g_tlsRx = RADAR_TLS_RX_16K;
+    g_tlsNoMfln = false;
+  } else {
+    g_tlsRx = 4096;
+    g_tlsNoMfln = true;
+  }
 #else
   (void)s;
 #endif
@@ -537,10 +546,12 @@ static bool fetchUrl(const Settings& s, const String& url, bool direct, bool mer
     // (The old total-heap >= 18000 test passed on fragmented heaps that then
     // failed the allocation, and failed healthy ones that would have worked.)
     if (direct && noMflnHolds(s)) { g_stage = RADAR_NO_MFLN; return false; }
-    if (platformMaxFreeBlock() < 16000) { g_stage = RADAR_LOW_HEAP; return false; }
-    probeTls(s);
-    // Without MFLN the handshake to an open-data feed fails on every poll
-    // (#140): say so, and send nothing until the probe finds MFLN again.
+    probeTls(s);   // chooses 512/1024 with MFLN, 16 KB with directTls, else 4 KB
+    // The buffer alone must fit contiguously; leave room for the handshake.
+    const uint32_t tlsNeed = g_tlsRx > 4096 ? (uint32_t)g_tlsRx + 6000UL : 16000UL;
+    if (platformMaxFreeBlock() < tlsNeed) { g_stage = RADAR_LOW_HEAP; return false; }
+    // Without MFLN and without the 16 KB opt-in, the handshake to an open-data
+    // feed cannot hold a record (#140): say so, and send nothing.
     if (direct && g_tlsNoMfln) { g_stage = RADAR_NO_MFLN; return false; }
     client.reset(platformMakeSecureClient(g_tlsRx, &g_heap->session));   // no cert validation (public read-only API)
   } else {

@@ -425,6 +425,7 @@ void RadarSettings::setDefaults() {
   webhookUrl = "";
   supplementUrl = "";
   supplementEnabled = true;
+  directTls = false;
   rangeKm = DEFAULT_RADAR_RANGE_KM;
   maxRangeKm = DEFAULT_RADAR_MAX_KM;
   rangeSteps = DEFAULT_RADAR_STEPS;
@@ -472,6 +473,7 @@ void RadarSettings::toJson(JsonObject o) const {
   o["webhookUrl"]  = webhookUrl;
   o[F("supplementUrl")] = supplementUrl;
   o[F("supplementEnabled")] = supplementEnabled;
+  o[F("directTls")] = directTls;
   o["rangeKm"]     = rangeKm;
   o[F("maxRangeKm")] = maxRangeKm;
   o[F("rangeSteps")] = rangeSteps;
@@ -533,6 +535,7 @@ void RadarSettings::fromJson(JsonObjectConst o) {
   if (o["webhookUrl"].is<const char*>()) webhookUrl = o["webhookUrl"].as<String>();
   if (o[F("supplementUrl")].is<const char*>()) supplementUrl = o[F("supplementUrl")].as<String>();
   if (o[F("supplementEnabled")].is<bool>()) supplementEnabled = o[F("supplementEnabled")];
+  if (o[F("directTls")].is<bool>()) directTls = o[F("directTls")];
   if (supplementUrl.length() >= MAX_URL_LEN) supplementUrl.remove(MAX_URL_LEN - 1);
   if (o["rangeKm"].is<int>())    rangeKm = constrain((int)o["rangeKm"], 1, RADAR_RANGE_MAX_KM);
   const bool hasMax = o[F("maxRangeKm")].is<int>();

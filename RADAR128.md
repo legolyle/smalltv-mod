@@ -62,9 +62,9 @@ Defaults on this board (web UI → Display → Button):
 | long | toggle radar ↔ weather |
 
 The mode chosen with the button is saved, so the device boots into it. Every
-action in the web UI select can be assigned to short/double/long, including
-weather, radar, brightness, refresh, screen off, network info and notification
-acknowledge.
+action in the web UI selects can be assigned to short/double/triple/long,
+including weather, radar, public-data toggle, brightness, refresh, screen off,
+network info and notification acknowledge.
 
 ## Weather
 
@@ -126,6 +126,30 @@ http://<host>:8083/public-aircraft.json
 `provider=fi` selects adsb.fi instead of adsb.lol. The relay serves the last
 good answer if the upstream fails.
 
+## Direct public ADS-B (opt-in)
+
+The vendor v3.3.8 binary was inspected: it fetches the public feeds **directly**
+over HTTPS (`opendata.adsb.fi`, fallback `api.adsb.lol`) and weather from
+`api.open-meteo.com`. Its strings include `[radar] TLS MFLN probe`,
+`[radar] TLS rx=`, `/radar.cache` and `[radar] rgb332-... tiles`, i.e. a BearSSL
+path with a large RX buffer plus cache/tile rendering to make room.
+
+This fork's default direct path uses a 4 KB BearSSL buffer and refuses a feed
+that sends 16 KB TLS records. The Status tab then says:
+
+```
+server needs 16 KB TLS records
+tlsRx: 4096
+```
+
+For a direct `adsbfi`/`adsblol` source, enable **Radar → Try direct public HTTPS
+(16 KB TLS buffer)**. It switches the BearSSL RX buffer to 16,384 bytes and
+allows the poll without MFLN, mirroring the vendor approach. This is opt-in
+because it consumes most of the contiguous heap: the firmware needs ~22 KB of
+largest free block and reports `skipped, low heap` instead of crashing when it
+does not fit. If the heap is short, keep the primary source on the LAN webhook
+or use the public supplement; both are plain HTTP and need no TLS buffer.
+
 ## Host services used by this unit
 
 `tools/radar128-host/` holds the scripts that run beside the RTL-SDR receiver:
@@ -144,10 +168,41 @@ container is named `sdr`; adjust for your host.
 
 - **Weather** tab: location (follow radar or independent), feed URL, refresh,
   units, feed status
-- **Radar** tab: supplemental feed URL
-- **Button** card: short / double / long action selects, including the new
-  radar-range, radar/weather, brightness and refresh actions
-- Status lines for radar (primary + public supplement) and weather
+- **Radar** tab: range and max range (km/mi aware), custom comma-separated
+  button range steps (460 km / 250 nm max), max aircraft, supplemental feed
+  URL + enable switch, direct-public TLS opt-in, marker-tier editor (radius,
+  five tiers, shapes/sizes/text, auto mode), radar plot rotation and heading
+  API switch
+- **Button** card: short / double / triple / long action selects, including
+  radar range, radar/weather, public-data toggle, brightness and refresh
+- Status lines for radar (primary + public supplement, cap/truncation) and
+  weather
+
+## Incident notes: apparent reset and TLS error (Dec 2026)
+
+The unit moved from `10.132.1.250` (`rickbubba`, local relay at
+`10.132.1.186`) to `192.168.4.115` (`McNielNetwork`). After a UI/WiFi change it
+looked factory-reset: only one WiFi entry remained, `hostname` and `apSsid`
+were empty, and radar showed no aircraft.
+
+Findings:
+
+- No crash record; reset reason was a normal `Software/System restart`.
+- The config was **not** factory defaults: it kept the KCRG location, 5 km
+  range, 3 s poll, miles, airport KCRG and a custom weather feed.
+- Radar source had become `adsblol` direct with no webhook and no supplement.
+  The ESP8266 status showed `server needs 16 KB TLS records` / `tlsRx 4096`.
+- The WiFi list is replaced wholesale by a WiFi save; if the new network does
+  not join, the device falls back to AP. With `apSsid` empty, that AP is
+  effectively unnamed. This is the likely reason it looked like it had lost
+  its WiFi settings.
+- The weather feed was switched to an **HTTPS** aviationweather.gov URL. The
+  weather client is plain-HTTP only, so that feed will not work as configured.
+
+Workaround used: re-add WiFi, keep the radar on the LAN relay/webhook, and use
+the new opt-in 16 KB direct TLS path only if the heap allows it. Recommended
+housekeeping: fill `hostname` and `apSsid`, keep a config export, and avoid
+changing the WiFi list without re-checking the saved networks.
 
 ## Upstream base
 

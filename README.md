@@ -26,6 +26,12 @@
 </table>
 </div>
 
+> **Radar 1.28 fork:** this repository also carries the GeekMagic “Aircraft
+> Radar” 1.28 build (`env:radar128`, GC9A01, GPIO16 button, weather, local +
+> public ADS-B merge, configurable marker tiers, radar plot rotation). See
+> [RADAR128.md](RADAR128.md) for hardware, features, the direct-public TLS
+> option, and the Dec 2026 WiFi/TLS incident notes.
+
 > Not affiliated with GeekMagic or Anthropic. This firmware replaces the stock firmware entirely.
 
 Open-source firmware for the GeekMagic SmallTV, a desk cube with a 1.54" colour screen, and six related devices. It replaces the stock apps with a stock ticker, a Claude usage meter, a plane radar and a rain radar, plus Home Assistant screens, theme clocks and notifications. You set it up in a built-in web UI, and it updates over WiFi.
